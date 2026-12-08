@@ -1,6 +1,7 @@
 import re
 
 import pytest
+import sqlglot
 
 from dactopus_ossie_clickhouse._vendor.ossie import OssieDialectExpression, OssieExpression
 from dactopus_ossie_clickhouse.translate import (
@@ -467,8 +468,8 @@ WAY_OUT = {
     "ARRAY[1, 2]": ("array(1, 2)", "[1, 2]"),
     "[1, 2]": ("array(1, 2)", "[1, 2]"),
     "x IN [1, 2]": ("array(1, 2)", "[1, 2]"),
-    "x[1]": ("arrayElement(x, i + 1)", None),
-    "a.b[i]": ("arrayElement(x, i + 1)", None),
+    "x[1]": ("arrayElement(x, 2)", None),
+    "a.b[i]": ("arrayElement(a.b, i)", "a.b[i]"),
     "{'a': 1}": ("map(key, value)", None),
     "x LIKE 'a!%' ESCAPE '!'": (None, "x LIKE 'a!%' ESCAPE '!'"),
     "*": ("COUNT(*)", "*"),
@@ -511,9 +512,10 @@ ADVISED = {
     "CAST('1' AS INT)": 1,
     "array(1, 2)": [1, 2],
     "map('a', 1)": {"a": 1},
-    # x[i] counted from 0 here: [10, 20, 30][0] was 10, and this is the same element
-    "arrayElement(array(10, 20, 30), 0 + 1)": 10,
-    "arrayElement(array(10, 20, 30), 2 + 1)": 30,
+    # x[i] with a number counted from 0 here: [10, 20, 30][0] was 10, and this is the same
+    "arrayElement(array(10, 20, 30), 1)": 10,
+    "arrayElement(array(10, 20, 30), 3)": 30,
+    "arraySlice(array(10, 20, 30), 1, 2)": [10, 20],
     "COUNT(*)": 1,
 }
 
@@ -531,6 +533,84 @@ def test_the_advised_text_is_ossie_sql_and_runs(clickhouse, text):
 def test_the_advised_clickhouse_text_runs_as_written(clickhouse, text, expected):
     sql = to_clickhouse(parse(ClickHouseText(text)))
     assert clickhouse.query(f"SELECT {sql}").result_rows == [(expected,)]
+
+
+# A subscript is classified by its tree, not by the token before `[`: `date`, `values` and
+# `CASE ... END` are keywords, and a subscript after them is still one. An integer literal
+# index counted from 0 in Ossie SQL (SQLGlot sent x[i + 1]); any other index was sent as
+# written, where arrayElement(x, i) reads it alike. text: (advice, offers a CLICKHOUSE text)
+SUBSCRIPT_WAYS = {
+    "tags[1]": ("arrayElement(tags, 2)", False),
+    "tags[0]": ("arrayElement(tags, 1)", False),
+    "date[1]": ("arrayElement(date, 2)", False),
+    "values[1]": ("arrayElement(values, 2)", False),
+    "CASE WHEN a THEN b END[1]": ("arrayElement(x, 2)", False),
+    "f(x)[1]": ("arrayElement(x, 2)", False),
+    "f(x)[n]": ("arrayElement(x, n)", True),
+    "[10, 20][1]": ("arrayElement(x, 2)", False),
+    "tags[n]": ("arrayElement(tags, n)", True),
+    "m['color']": ("arrayElement(m, 'color')", True),
+    "date[n]": ("arrayElement(date, n)", True),
+    "tags[n + 1]": ("arrayElement(tags, n + 1)", True),
+    # SQLGlot offset -1 to 0 as it did 1 to 2; clickhouse_problem refuses both
+    "tags[-1]": ("arrayElement(tags, 0)", False),
+}
+
+
+@pytest.mark.parametrize("text", SUBSCRIPT_WAYS)
+def test_a_subscript_is_advised_by_its_index(text):
+    advice, offers = SUBSCRIPT_WAYS[text]
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    assert advice in str(e.value) and "array literal" not in str(e.value)
+    assert (CLICKHOUSE_TEXT in str(e.value)) == offers
+    assert (clickhouse_problem(text) is None) == offers
+    for kwargs in ({"question": True}, {"named": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert advice in str(e.value) and CLICKHOUSE_TEXT not in str(e.value)
+
+
+def test_a_slice_is_advised_as_arraySlice():
+    with pytest.raises(ValueError, match=r"arraySlice\(x, offset, length\)"):
+        parse("tags[1:2]")
+
+
+def test_a_number_index_says_it_counts_from_0_here():
+    with pytest.raises(ValueError, match="counts? from 0") as e:
+        parse("tags[1]")
+    assert "arrayElement(tags, 2)" in str(e.value)
+
+
+# What each form returned before this branch (SQLGlot sent it, and ClickHouse read it) and
+# what the advice returns, on one row.
+OLD_AND_ADVISED = [
+    ("tags[1]", "arrayElement(tags, 2)"),
+    ("tags[0]", "arrayElement(tags, 1)"),
+    ("tags[n]", "arrayElement(tags, n)"),
+    ("tags[n + 1]", "arrayElement(tags, n + 1)"),
+    ("m['color']", "arrayElement(m, 'color')"),
+    ("tags[-1]", "arrayElement(tags, 0)"),
+]
+ONE_ROW = "FROM (SELECT [10, 20, 30] AS tags, 1 AS n, map('color', 'red') AS m)"
+
+
+@pytest.mark.parametrize(("old", "advised"), OLD_AND_ADVISED)
+def test_the_advised_element_is_the_one_the_subscript_returned(clickhouse, old, advised):
+    before = sqlglot.transpile(old, write="clickhouse")[0]
+    got = clickhouse.query(f"SELECT {to_clickhouse(advised)} {ONE_ROW}").result_rows
+    assert got == clickhouse.query(f"SELECT {before} {ONE_ROW}").result_rows
+    assert got and got[0][0] is not None
+
+
+@pytest.mark.parametrize("text", ["tags[n]", "m['color']", "tags[n + 1]"])
+def test_the_clickhouse_text_offered_for_a_subscript_runs_as_written(clickhouse, text):
+    assert clickhouse_problem(text) is None
+    sql = to_clickhouse(parse(ClickHouseText(text)))
+    before = sqlglot.transpile(text, write="clickhouse")[0]
+    assert clickhouse.query(f"SELECT {sql} {ONE_ROW}").result_rows == (
+        clickhouse.query(f"SELECT {before} {ONE_ROW}").result_rows
+    )
 
 
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)

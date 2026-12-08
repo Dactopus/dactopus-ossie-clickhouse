@@ -81,9 +81,11 @@ visits by customer region reads `visits` as the root with a `LEFT JOIN` to
 `customers`. `customers` never joins `visits` as a step. A metric of
 `customers` by a field of `visits` is answered as before, over a spine
 ([A metric of the one side by the many side](decisions/one-side-by-many-side.md)).
-Of two datasets joined by `OneToOne`, a question with a metric starts from
-the dataset its aggregates take arguments from (a `FILTER` that reads the
-other one does not count); a question with no metric starts from the
+Of two datasets joined by `OneToOne`, a question starts from the dataset its
+aggregates take arguments from. A `FILTER` that reads the other one does not
+count, except for `COUNT(*)`, which has no argument and counts the rows of
+the dataset its `FILTER` reads. Where no aggregate reads a dataset (a
+question with no metric, or a metric with no column), it starts from the
 dataset of its dimension, and one with dimensions of both is refused as
 ambiguous.
 

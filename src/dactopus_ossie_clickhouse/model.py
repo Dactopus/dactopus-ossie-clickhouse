@@ -398,7 +398,7 @@ class Step:
     ``to`` to ``from`` when it is OneToMany or OneToOne. The planner walks steps, never
     relationships: ``start`` and ``end`` are the datasets the step joins, and the
     columns are the relationship's, each on the side it belongs to, as the model writes
-    them. ``problem`` is why it cannot be joined (join_problem), None when it can."""
+    them. ``problem`` is why it cannot be joined, None when it can."""
 
     relationship: OssieRelationship
     forward: bool  # from `from` to `to`
@@ -453,8 +453,8 @@ def relationship_steps(r: OssieRelationship, datasets: Mapping[str, OssieDataset
 
 def steps(doc: OssieSemanticModel) -> list[Step]:
     """The steps a planner walks, in the model's order. A self-relationship gives none
-    (spec, Layer 3 section 4). A OneToOne relationship whose one side fails
-    join_problem() gives only the other step: one side's missing key does not take away
+    (spec, Layer 3 section 4). A OneToOne relationship whose one side has a
+    problem gives only the other step: one side's missing key does not take away
     the other direction. A step that fails and has no such partner stays, and the
     planner refuses a question that crosses it with the problem."""
     datasets = {d.name.upper(): d for d in doc.datasets}
@@ -514,19 +514,17 @@ def _step_problem(
     return problem
 
 
-def join_problem(step: Step) -> str | None:
-    """Why ``step`` cannot be joined, or None when it can."""
-    return step.problem
-
-
 def join_problems(doc: OssieSemanticModel) -> list[str]:
-    """The problem of every step of every relationship, a self-relationship's too; the
-    planner refuses a question that crosses one of these at query time."""
+    """The problem of every step of every relationship; the planner refuses a question
+    that crosses one of these at query time. A self-relationship has none: it gives no
+    step, so no question can cross it."""
     datasets = {d.name.upper(): d for d in doc.datasets}
     return [
         s.problem
         for r in doc.relationships or []
-        if r.from_dataset.upper() in datasets and r.to.upper() in datasets
+        if r.from_dataset.upper() in datasets
+        and r.to.upper() in datasets
+        and r.from_dataset.upper() != r.to.upper()
         for s in relationship_steps(r, datasets)
         if s.problem
     ]

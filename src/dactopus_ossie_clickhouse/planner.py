@@ -785,8 +785,12 @@ def _check_rows(
 
 
 def _ambiguous(start: str, target: str, paths: list[tuple[Step, ...]]) -> str:
+    def step(s: Step) -> str:
+        # A step across a relationship from `to` to `from` says where it starts.
+        return repr(s.name) if s.forward else f"{s.name!r} (from {s.start})"
+
     shown = " and ".join(
-        " -> ".join(repr(r.name) for r in p)
+        " -> ".join(step(r) for r in p)
         for p in sorted(paths, key=lambda p: (len(p), [r.name for r in p]))
     )
     return (
@@ -1507,9 +1511,11 @@ class Planner:
         """The used dataset that reaches every other one by steps. Where several do and
         every pair of them is joined by OneToOne relationships alone, the rows a question
         aggregates decide: a metric's home dataset is the root (apache/ossie#653
-        section 5.4), and ``homes`` are the datasets whose rows the question aggregates.
-        A question of dimensions alone has several anchors, which the spec refuses as
-        ambiguous (section 5.6). So does one whose metrics have more than one home among
+        section 5.4), and ``homes`` are the datasets its aggregates take arguments from
+        (a FILTER does not count, section 5.2), or with no aggregate the datasets of its
+        dimensions (the anchors, section 5.6). A question whose dimensions alone are of
+        more than one of them has several anchors, which the spec refuses as
+        ambiguous. So does one whose metrics have more than one home among
         them; _stitch answers those one home at a time. Candidates that reach each other
         otherwise (two ManyToOne relationships between a pair, a cycle) stay ambiguous,
         as they were before ``cardinality`` was read."""
@@ -1529,7 +1535,8 @@ class Planner:
             f"ambiguous root dataset among {[c.name for c in candidates]}"
             + (
                 ": each reaches the others through OneToOne relationships, and nothing says "
-                "whose rows to start from; ask for a metric of the dataset to start from"
+                "whose rows to start from; ask for a metric of the dataset to start from, "
+                "and of that one alone"
                 if self._same_rows(candidates)
                 else ""
             )
@@ -1828,8 +1835,10 @@ class Planner:
             seen_aliases.add(name.upper())
             return name
 
+        anchors: set[str] = set()  # datasets of the dimensions
         for ref in q.dimensions:
             ds, f = self.field_ref(ref)
+            anchors.add(ds.name)
             touched.setdefault(f"dimension {ref!r}", set()).add(ds.name)
             e = rewrite_tree(self._field_expr(ds, f), self._zone)
             selects.append(e.as_(alias(f.name)))
@@ -1928,14 +1937,20 @@ class Planner:
             # rows; with several, _metric_tree refuses it unless another names one.
             used = {self.model.datasets[0].name}
         root = None
+        # Whose rows the question is about, where several roots tie: the datasets its
+        # aggregates take arguments from (a FILTER does not count), or with no aggregate
+        # the datasets of its dimensions.
+        homes = (
+            set().union(*(self._read_homes(tree) for _, tree in measured)) if measured else anchors
+        )
         if used:
             try:
-                root = self._root(used, {d for _, inputs in checked for d in _homes(inputs)})
+                root = self._root(used, homes)
                 one_to_one = self._one_to_one(root.name)
                 for label, inputs in checked:
                     _check_rows(label, inputs, root.name, touched, one_to_one)
             except PlanError:
-                split = self._split_filters(touched, rows, checked)
+                split = self._split_filters(touched, rows, checked, homes)
                 if split is None:
                     stitched = None if nested else self._stitch(q, row_filters, aggregate_filters)
                     if stitched is not None:
@@ -2238,6 +2253,7 @@ class Planner:
         touched: dict[str, set[str]],
         rows: dict[str, exp.Expression],
         checked: list[tuple[str, Inputs]],
+        homes: set[str],
     ) -> tuple[OssieDataset, list[str], list[exp.Expression]] | None:
         """A question refused over the root of all it reads, planned from the root
         of its metrics, dimensions and aggregate filters instead, with each row
@@ -2263,7 +2279,6 @@ class Planner:
         core = {label: ds for label, ds in touched.items() if label not in rows}
         if not set().union(*core.values()):
             return None
-        homes = {d for _, inputs in checked for d in _homes(inputs)}
         try:
             root = self._root(set().union(*core.values()), homes)
             one_to_one = self._one_to_one(root.name)

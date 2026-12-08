@@ -922,20 +922,38 @@ def _lines_model(cardinality: str | None) -> dict:
     }
 
 
-@pytest.mark.parametrize("cardinality", ["OneToMany", "OneToOne"])
-def test_a_refused_relationship_names_the_cardinality_it_declares(tmp_path, cardinality, capsys):
+ONE_TO_MANY_SAID = (
+    "the relationship declares cardinality OneToMany, and this executor joins a "
+    "relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
+)
+# OneToOne means each 'from' row matches at most one 'to' row (spec, "Cardinality"), which is
+# the join made: what is missing is the key this executor reads it from.
+ONE_TO_ONE_SAID = (
+    "the relationship declares cardinality OneToOne, which this executor joins as it joins "
+    "many-to-one, from a declared key: declare the primary_key or unique_keys of 'lines' "
+    "that to_columns cover"
+)
+
+
+@pytest.mark.parametrize(
+    ("cardinality", "said"), [("OneToMany", ONE_TO_MANY_SAID), ("OneToOne", ONE_TO_ONE_SAID)]
+)
+def test_a_refused_relationship_names_the_cardinality_it_declares(
+    tmp_path, cardinality, said, capsys
+):
     p = write(tmp_path, _lines_model(cardinality))
     doc = load_model(p)
-    said = (
-        f"the relationship declares cardinality {cardinality}, and this executor joins a "
-        "relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
-    )
     assert main(["validate", str(p)]) == 1
     assert said in capsys.readouterr().err
     with pytest.raises(PlanError) as e:
         Planner(doc).sql(Query(("orders_n",), ("lines.line_id",)))
     assert "'orders_to_lines' is not many-to-one" in str(e.value)
     assert said in str(e.value)
+
+
+def test_a_refused_one_to_one_relationship_does_not_say_it_joins_only_many_to_one(tmp_path):
+    (problem,) = join_problems(load_model(write(tmp_path, _lines_model("OneToOne"))))
+    assert "its 'from' dataset to its 'to' dataset" not in problem
 
 
 @pytest.mark.parametrize("cardinality", [None, "ManyToOne"])

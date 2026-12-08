@@ -371,7 +371,8 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
     """Why ``r`` cannot be joined as many-to-one, or None when it can. A relationship
     that declares another cardinality says so: this executor joins every relationship
     from ``from`` to ``to`` as many-to-one and does not read ``cardinality`` yet
-    (docs/decisions/many-to-one.md)."""
+    (docs/decisions/many-to-one.md). OneToOne holds that join too, so it is told to
+    declare the key, not that the join is many-to-one only."""
     keys = declared_keys(target)
     if not keys:
         problem = (
@@ -385,10 +386,19 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
         )
     else:
         return None
-    if r.cardinality in (OssieCardinality.ONE_TO_MANY, OssieCardinality.ONE_TO_ONE):
+    if r.cardinality == OssieCardinality.ONE_TO_MANY:
         problem += (
             f"; the relationship declares cardinality {r.cardinality.value}, and this executor "
             "joins a relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
+        )
+    elif r.cardinality == OssieCardinality.ONE_TO_ONE and keys:
+        # Spec, "Cardinality": OneToOne is ManyToOne and OneToMany at once, so each 'from'
+        # row matches at most one 'to' row, which is the join made. A target without a
+        # key already got the way out.
+        problem += (
+            f"; the relationship declares cardinality {r.cardinality.value}, which this "
+            "executor joins as it joins many-to-one, from a declared key: declare the "
+            f"primary_key or unique_keys of {target.name!r} that to_columns cover"
         )
     return problem
 

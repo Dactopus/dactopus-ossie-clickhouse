@@ -580,6 +580,36 @@ def test_the_clickhouse_text_offered_for_an_in_list_runs_as_written(clickhouse):
     assert clickhouse.query(f"SELECT {sql} {rows}").result_rows == [(0,), (1,), (1,), (0,)]
 
 
+# A question has no CLICKHOUSE text to put LIKE ... ESCAPE in. The spec's functions CONTAINS,
+# STARTSWITH and ENDSWITH test for a text as written, a `%` or `_` in it included.
+ESCAPED = "x LIKE '%100!%%' ESCAPE '!'"
+ESCAPE_ROWS = "FROM (SELECT arrayJoin(['a100%b', 'a1000b', '100%', NULL]) AS x)"
+
+
+@pytest.mark.parametrize("kwargs", [{"question": True}, {"named": True}])
+def test_a_question_with_like_escape_is_told_to_test_for_the_text(kwargs):
+    with pytest.raises(ValueError) as e:
+        parse(ESCAPED, **kwargs)
+    for function in ("CONTAINS(x, '100%')", "STARTSWITH(x, '100%')", "ENDSWITH(x, '100%')"):
+        assert function in str(e.value)
+        parse(function, **kwargs)
+    assert CLICKHOUSE_TEXT not in str(e.value)
+
+
+def test_contains_matches_the_escaped_character_as_like_escape_did(clickhouse):
+    before = to_clickhouse(parse(ClickHouseText(ESCAPED)))
+    for kwargs in ({"question": True}, {"named": True}):
+        advised = to_clickhouse(parse("CONTAINS(x, '100%')", **kwargs))
+        got = clickhouse.query(f"SELECT {advised} {ESCAPE_ROWS}").result_rows
+        assert got == clickhouse.query(f"SELECT {before} {ESCAPE_ROWS}").result_rows
+        assert [r[0] for r in got] == [1, 0, 1, None]
+
+
+def test_a_model_expression_with_like_escape_is_still_told_the_clickhouse_text():
+    with pytest.raises(ValueError, match=CLICKHOUSE_TEXT):
+        parse(ESCAPED)
+
+
 # COUNT(DISTINCT *) counts distinct rows, which COUNT(*) never does: it is told the columns,
 # and its CLICKHOUSE text runs (the server reads DISTINCT * as every column). `SELECT * AS v`
 # is a syntax error on the server, so no other star form is offered a CLICKHOUSE text.

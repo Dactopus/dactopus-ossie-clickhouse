@@ -1,10 +1,12 @@
 """MCP server: a thin adapter over the library for AI agents.
 
 Four tools, no logic of their own: everything they do is a library call.
-A call with a key a tool does not take is refused by name, never answered: a call
-the SDK or the adapter refuses for its arguments (an unknown key, a wrong type) comes
-back as the SDK's tool error. Every error of a library call comes back as a result
-with an ``error`` field so the planner's "did you mean" hints reach the agent verbatim.
+A call to a tool that takes arguments, with a key it does not take, is refused by name,
+never answered; a tool that takes none ignores any key it is sent, as some clients add a
+placeholder. A call the SDK or the adapter refuses for its arguments (an unknown key, a
+wrong type) comes back as the SDK's tool error. Every error of a library call comes
+back as a result with an ``error`` field so the planner's "did you mean" hints reach
+the agent verbatim.
 
 Runs over stdio with ClickHouse credentials from the environment, so one
 process serves one ClickHouse user and access control applies unchanged.

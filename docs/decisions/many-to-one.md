@@ -1,16 +1,20 @@
 # Many-to-one inferred from keys
 
-The spec has no cardinality attribute. A relationship is used only when its
-`to_columns` cover the primary key or a unique key of the target, which is
-what makes a `LEFT JOIN` safe against fan-out. A row filter on the many
+Since apache/ossie#794 the spec has an optional relationship attribute
+`cardinality` (`ManyToOne` by default, `OneToMany`, `OneToOne`), read from
+`from` to `to`, and informational only. This executor does not read it yet.
+A relationship is used only when its `to_columns` cover the primary key or a
+unique key of the target, which is what makes a `LEFT JOIN` safe against
+fan-out. A row filter on the many
 side of a relationship is a semi-join
 ([Semi-joins for filters on the many side](semi-joins.md)), and metrics
 of several facts are stitched
 ([Stitch metrics of several facts](stitching.md)). A metric of the one
 side grouped by a dimension of the many side counts each of its rows
 once per group, over a spine of distinct keys ([A metric of the one side by the many side](one-side-by-many-side.md)).
-If the spec gains a cardinality attribute, the declaration replaces this
-inference.
+A refused relationship that declares `OneToMany` or `OneToOne` says so in the
+message, and says that this executor joins a relationship only from `from` to
+`to` as many-to-one.
 
 The spec calls `to_columns` "Primary/unique key columns"; covering, a
 superset of a key, is how the reference validator reads it

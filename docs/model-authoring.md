@@ -196,6 +196,21 @@ write instead:
 | `dayofyear(d)`, renamed when sent | `toDayOfYear(d)` |
 | `` `order id` `` | `"order id"` |
 
+Ossie SQL reads the spec's grammar and refuses what other dialects add to
+it ([apache/ossie#841](https://github.com/apache/ossie/pull/841)). The
+refusal says what to write instead:
+
+| Refused in Ossie SQL | Write instead |
+|---|---|
+| `x::int` | `CAST(x AS INT)` |
+| `ARRAY[1, 2]`, `[1, 2]` | `array(1, 2)`, or the expression as a `CLICKHOUSE` text |
+| `x[i]` | `arrayElement(x, i + 1)`: `x[i]` counted from 0 here, `arrayElement` counts from 1 |
+| `{'a': 1}` | `map('a', 1)` |
+| `x LIKE 'a!%' ESCAPE '!'` | the expression as a `CLICKHOUSE` text |
+| `COUNT(DISTINCT *)`, `COUNT(t.*)`, `myfn(*)` | `COUNT(*)`, or the columns by name |
+
+A question has no `CLICKHOUSE` text, so its refusal leaves that way out.
+
 A field in one dialect may be read by a metric in another: each text
 keeps its own reading. `toDateTime('...')` and `date_diff` reach
 ClickHouse as written, in the server's zone, as they do from `sql`.

@@ -628,8 +628,9 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
     if isinstance(bracket.expressions[0], exp.Slice):
         return _SLICE
     # Only a column is named: SQLGlot's text of another subject (F(x) for f(x)) is not the
-    # one written, and a literal in it would be refused again.
-    subject = bracket.this.sql() if isinstance(bracket.this, exp.Column) else "x"
+    # one written, and a literal in it would be refused again. A placeholder such as `x`
+    # would be read as a column, which the expression may have.
+    subject = bracket.this.sql() if isinstance(bracket.this, exp.Column) else "<the array>"
     index = bracket.expressions[0]
     # The index SQLGlot sent: it counts from 0 here and from 1 in ClickHouse, and offsets
     # an index it types as an integer (1, -1, 1 + 1), not any other (a column, a string).
@@ -638,10 +639,10 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
     if shifted != copy.expressions[0]:
         return (
             f"{_SUBSCRIPT}arrayElement({subject}, {shifted.sql()}): an integer index counts "
-            f"from 0 in x[i] here, and arrayElement counts from 1, so x[1] is arrayElement(x, 2)"
+            "from 0 in a subscript here, and arrayElement counts from 1, so add 1 to it"
         )
     return (
-        f"{_SUBSCRIPT}arrayElement({subject}, {index.sql()}) for an Array or a Map x"
+        f"{_SUBSCRIPT}arrayElement({subject}, {index.sql()}) for an Array or a Map"
         f"{_clickhouse_tail(expression, clickhouse_text)}"
     )
 

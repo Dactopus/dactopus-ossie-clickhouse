@@ -656,15 +656,17 @@ def parse(
     except sqlglot.errors.SqlglotError as e:
         raise ValueError(f"cannot parse {expression!r}: {str(e).splitlines()[0]}") from e
     in_question = question or named
-    if not isinstance(expression, ClickHouseText) and (
-        problem := _vendor_syntax(expression, tree, not in_question)
-    ):
-        raise ValueError(f"{problem}: {expression!r}")
+    # A subquery is refused as one, before the vendor syntax it may hold (`SELECT *`).
     for node in tree.walk():
         if isinstance(node, _DISALLOWED):
             raise ValueError(
                 f"{type(node).__name__} is not allowed in an Ossie expression: {expression!r}"
             )
+    if not isinstance(expression, ClickHouseText) and (
+        problem := _vendor_syntax(expression, tree, not in_question)
+    ):
+        raise ValueError(f"{problem}: {expression!r}")
+    for node in tree.walk():
         if metric_call(node):
             if not isinstance(expression, ClickHouseText):
                 where = "question" if in_question else "field" if field else "metric"

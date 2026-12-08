@@ -577,16 +577,14 @@ def _shape_problem(node: exp.Expression) -> str | None:
 # Cast of CAST(x AS INT), which is valid, so `::`, and with it `[` and `{`, are found in
 # the tokens, where a string, a quoted name or a comment holding one is not.
 _CLICKHOUSE_TEXT = "put the expression in a CLICKHOUSE text, which is ClickHouse's own"
-# LIKE ... ESCAPE has a CLICKHOUSE text in a model; a question has none, and tests for the
-# text as written with the spec's CONTAINS, STARTSWITH and ENDSWITH, where a `%` or `_` in
-# the text stands for itself.
-_ESCAPE_WAY_OUT = {
-    True: f"; {_CLICKHOUSE_TEXT}",
-    False: (
-        "; to match a '%' or '_' as itself, test for the text: CONTAINS(x, '100%'), "
-        "STARTSWITH(x, '100%') or ENDSWITH(x, '100%')"
-    ),
-}
+# LIKE ... ESCAPE has a CLICKHOUSE text in a model when clickhouse_problem accepts the
+# expression; otherwise, and in a question, which has none, it tests for the text as
+# written with the spec's CONTAINS, STARTSWITH and ENDSWITH, where a `%` or `_` in the text
+# stands for itself.
+_ESCAPE_TEST_FOR_TEXT = (
+    "; to match a '%' or '_' as itself, test for the text: CONTAINS(x, '100%'), "
+    "STARTSWITH(x, '100%') or ENDSWITH(x, '100%')"
+)
 # Each message names a form that is accepted where it says to put it (test_translate.py
 # runs them): a CLICKHOUSE text is offered only for a form clickhouse_problem accepts.
 # `{...}` is not one (the server refuses `{'a': 1}` too), and `x[i]` is not where SQLGlot
@@ -660,11 +658,11 @@ def _star_problem(star: exp.Star, expression: str, clickhouse_text: bool) -> str
     return _STAR
 
 
-def _clickhouse_tail(expression: str, clickhouse_text: bool) -> str:
+def _clickhouse_tail(expression: str, clickhouse_text: bool, joiner: str = ", or") -> str:
     """What to add to a refusal when the whole ``expression``, put in a CLICKHOUSE text,
     is accepted as written (clickhouse_problem)."""
     if clickhouse_text and clickhouse_problem(expression) is None:
-        return f", or {_CLICKHOUSE_TEXT}"
+        return f"{joiner} {_CLICKHOUSE_TEXT}"
     return ""
 
 
@@ -675,7 +673,6 @@ def _vendor_syntax(
     A text in the CLICKHOUSE dialect is not asked: it is ClickHouse's, and is read as
     written where the SQL sent says the same (clickhouse_problem). With ``clickhouse_text``
     False, the expression is a question's, which has no such text to be put in."""
-    tail = f", or {_CLICKHOUSE_TEXT}" if clickhouse_text else ""
     try:
         tokens = OssieSQL().tokenize(expression)
     except sqlglot.errors.SqlglotError:
@@ -693,9 +690,10 @@ def _vendor_syntax(
             node = tree.find(exp.Bracket, exp.Array, bfs=False)
             if isinstance(node, exp.Bracket) and node.expressions:
                 return _subscript_problem(node, expression, clickhouse_text)
-            return f"{_LITERAL}{tail}"
+            return f"{_LITERAL}{_clickhouse_tail(expression, clickhouse_text)}"
     if tree.find(exp.Escape):
-        return f"LIKE ... ESCAPE is not part of Ossie SQL{_ESCAPE_WAY_OUT[clickhouse_text]}"
+        way_out = _clickhouse_tail(expression, clickhouse_text, ";") or _ESCAPE_TEST_FOR_TEXT
+        return f"LIKE ... ESCAPE is not part of Ossie SQL{way_out}"
     for star in tree.find_all(exp.Star):
         # COUNT(*) is the Count whose argument is the Star itself. AGG(*) and METRIC(*)
         # are refused for the call, not for the star.

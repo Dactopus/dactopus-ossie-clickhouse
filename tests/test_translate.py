@@ -472,8 +472,8 @@ WAY_OUT = {
     "a.b[i]": ("arrayElement(a.b, i)", "a.b[i]"),
     "{'a': 1}": ("map(key, value)", None),
     "x LIKE 'a!%' ESCAPE '!'": (None, "x LIKE 'a!%' ESCAPE '!'"),
-    "*": ("COUNT(*)", "*"),
-    "COUNT(DISTINCT *)": ("COUNT(*)", "*"),
+    "*": ("COUNT(*)", None),
+    "COUNT(DISTINCT *)": ("COUNT(DISTINCT a, b, ...)", "COUNT(DISTINCT *)"),
 }
 CLICKHOUSE_TEXT = "CLICKHOUSE text"
 
@@ -578,6 +578,61 @@ def test_the_clickhouse_text_offered_for_an_in_list_runs_as_written(clickhouse):
     sql = to_clickhouse(parse(ClickHouseText("x IN [1, 2]")))
     rows = "FROM (SELECT arrayJoin([0, 1, 2, 3]) AS x)"
     assert clickhouse.query(f"SELECT {sql} {rows}").result_rows == [(0,), (1,), (1,), (0,)]
+
+
+# COUNT(DISTINCT *) counts distinct rows, which COUNT(*) never does: it is told the columns,
+# and its CLICKHOUSE text runs (the server reads DISTINCT * as every column). `SELECT * AS v`
+# is a syntax error on the server, so no other star form is offered a CLICKHOUSE text.
+STAR_WAYS = {
+    "COUNT(DISTINCT *)": ("COUNT(DISTINCT a, b, ...)", True),
+    "COUNT(DISTINCT t.*)": ("COUNT(DISTINCT a, b, ...)", False),
+    "*": ("COUNT(*)", False),
+    "t.*": ("COUNT(*)", False),
+    "COUNT(t.*)": ("COUNT(*)", False),
+    "COUNT(source.*)": ("COUNT(*)", False),
+    "myfn(*)": ("COUNT(*)", False),
+    "SUM(*)": ("COUNT(*)", False),
+}
+
+
+@pytest.mark.parametrize("text", STAR_WAYS)
+def test_a_star_is_advised_by_the_form_it_is_in(text):
+    advice, offers = STAR_WAYS[text]
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    assert advice in str(e.value)
+    assert (CLICKHOUSE_TEXT in str(e.value)) == offers
+    assert (clickhouse_problem(text) is None) or not offers
+    if advice != "COUNT(*)":
+        assert "write COUNT(*)" not in str(e.value)
+    with pytest.raises(ValueError) as e:
+        parse(text, question=True)
+    assert advice in str(e.value) and CLICKHOUSE_TEXT not in str(e.value)
+
+
+DISTINCT_ROWS = (
+    "FROM (SELECT if(number % 5 = 0, NULL, number % 2) AS a, number % 3 AS b FROM numbers(30))"
+)
+
+
+def test_the_advised_distinct_columns_count_what_count_distinct_star_did(clickhouse):
+    before = sqlglot.transpile("COUNT(DISTINCT *)", write="clickhouse")[0]
+    expected = clickhouse.query(f"SELECT {before} {DISTINCT_ROWS}").result_rows
+    got = clickhouse.query(f"SELECT {to_clickhouse('COUNT(DISTINCT a, b)')} {DISTINCT_ROWS}")
+    assert got.result_rows == expected
+    assert expected[0][0] > 1
+    # COUNT(*) is the advice for no DISTINCT form: it counts repeats
+    star = clickhouse.query(f"SELECT {to_clickhouse('COUNT(*)')} {DISTINCT_ROWS}").result_rows
+    assert star != expected
+
+
+def test_the_clickhouse_text_offered_for_count_distinct_star_runs_as_written(clickhouse):
+    assert clickhouse_problem("COUNT(DISTINCT *)") is None
+    sql = to_clickhouse(parse(ClickHouseText("COUNT(DISTINCT *)")))
+    before = sqlglot.transpile("COUNT(DISTINCT *)", write="clickhouse")[0]
+    assert clickhouse.query(f"SELECT {sql} {DISTINCT_ROWS}").result_rows == (
+        clickhouse.query(f"SELECT {before} {DISTINCT_ROWS}").result_rows
+    )
 
 
 # A subscript is classified by its tree, not by the token before `[`: `date`, `values` and

@@ -163,6 +163,17 @@ class Query:
     limit: int | None = None
 
 
+def order_item(item: str) -> tuple[str, bool]:
+    """An order_by item as (name, descending). The direction is the last word when it
+    is asc or desc, in any case; the rest is the name, which may hold spaces
+    ("Order Lines.total desc"). Without such a last word the item is the name."""
+    text = item.strip()
+    head, _, last = text.rpartition(" ")
+    if head and last.lower() in ("asc", "desc"):
+        return head.strip(), last.lower() == "desc"
+    return text, False
+
+
 def source_table(source: str) -> exp.Table:
     """Ossie source (`db.schema.table`, `db.table`, `table`) to a ClickHouse table.
 
@@ -2938,18 +2949,19 @@ class Planner:
         aliases = {e.alias.upper(): e.alias for e in selects}
         for ref in q.dimensions:  # allow the dataset.field spelling too
             aliases[ref.upper()] = self.field_ref(ref)[1].name
-        order_by = q.order_by or ((f"{q.metrics[0]} desc",) if q.metrics and q.dimensions else ())
+        items = (
+            [order_item(item) for item in q.order_by]
+            if q.order_by
+            else ([(q.metrics[0], True)] if q.metrics and q.dimensions else [])
+        )
         out = []
-        for item in order_by:
-            name, _, direction = item.partition(" ")
-            desc = direction.strip().upper() == "DESC"
-            if direction and not desc and direction.strip().upper() != "ASC":
-                raise PlanError(f"order_by item {item!r}: use 'name', 'name asc' or 'name desc'")
+        for name, desc in items:
             alias = aliases.get(name.upper())
             if alias is None:
                 raise PlanError(
                     f"order_by {name!r} is not a selected metric or dimension"
                     f"{suggest(name, dict.fromkeys(aliases.values()))}"
+                    f"{' (a direction is the last word: asc or desc)' if ' ' in name else ''}"
                 )
             out.append(exp.Ordered(this=exp.column(alias), desc=desc, nulls_first=False))
         ordered = {o.this.name.upper() for o in out}

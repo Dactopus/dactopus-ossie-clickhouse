@@ -364,6 +364,21 @@ def test_a_model_metric_beside_a_field_of_another_name_loads(tmp_path):
     load_model(write(tmp_path, dotted("m", "z", "y", model_metric="a.total")))
 
 
+def test_a_planner_refuses_a_python_built_model_with_a_shared_question_name():
+    # OssieSemanticModel.model_validate skips check_model; the later metric would win.
+    data = dotted("b.c", "a.b", "c")
+    with pytest.raises(ModelError) as e:
+        Planner(OssieSemanticModel.model_validate(data))
+    assert e.value.problems == [
+        "dataset 'a' metric 'b.c' and dataset 'a.b' metric 'c' are both asked for as 'a.b.c'; "
+        "names compare without case, so rename one"
+    ]
+
+
+def test_a_planner_builds_on_a_python_built_model_without_a_shared_name():
+    Planner(OssieSemanticModel.model_validate(dotted("b.c", "a.b", "d")))
+
+
 def test_a_question_name_collision_ignores_case(tmp_path):
     assert problems_of(tmp_path, dotted("B.c", "A.b", "C")) == [
         "dataset 'a' metric 'B.c' and dataset 'A.b' metric 'C' are both asked for as 'a.b.c'; "

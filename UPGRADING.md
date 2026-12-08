@@ -47,7 +47,8 @@ upgrade.
   anew: they name the side where a step ends and the columns that must
   cover its key, and no longer say that the executor joins only from `from`
   to `to`. A relationship without `cardinality`, or with `ManyToOne`, is
-  checked and reported as before.
+  checked and reported as before. A relationship from a dataset to itself is
+  no longer checked, since no question crosses it.
 - Replace the Ossie SQL text of a field or metric that calls a server
   function named `metric` with a `CLICKHOUSE` one, or rename the
   function: the spec reserves the name `METRIC` in Ossie SQL, so such a

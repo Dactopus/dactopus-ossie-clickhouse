@@ -273,7 +273,7 @@ def _text(r) -> str:
 @pytest.mark.anyio
 async def test_query_refuses_an_unknown_argument_and_names_it(client):
     # The SDK drops a key the function does not declare, so `filter` once got an answer
-    # with no filter at all (Dactopus/upstream#124).
+    # with no filter at all.
     r = await client.call_tool(
         "query", {"metrics": ["total_sales"], "filter": "date_dim.d_year = 1998"}
     )

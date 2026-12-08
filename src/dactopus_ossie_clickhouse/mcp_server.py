@@ -183,7 +183,7 @@ def build_server(
     class StrictServer(MCPServer):
         """The SDK (mcp 2.x) has no setting that refuses a key a tool does not declare:
         it drops the key and calls the tool, so an agent that wrote `filter` for
-        `filters` got numbers with no filter and no error (Dactopus/upstream#124). The
+        `filters` got numbers with no filter and no error. The
         published schema is each tool's own, unchanged; the check reads it. A tool that
         takes no argument is not checked: some clients add a placeholder key to such a
         call, the SDK drops it, and no answer depends on it."""

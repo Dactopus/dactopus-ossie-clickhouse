@@ -293,13 +293,25 @@ async def test_query_refuses_an_unknown_argument_and_names_it(client):
 @pytest.mark.anyio
 async def test_other_tools_refuse_an_unknown_argument_too(client):
     for tool, args, allowed in [
-        ("list_model", {"verbose": True}, "none"),
         ("search_model", {"text": "profit", "query": "x"}, "text"),
         ("describe_object", {"name": "total_sales", "object": "x"}, "name"),
     ]:
         r = await client.call_tool(tool, args)
         assert r.is_error, tool
         assert f"allowed: {allowed}" in _text(r), tool
+
+
+@pytest.mark.anyio
+async def test_a_tool_that_takes_no_argument_ignores_a_key_a_client_adds(client):
+    # Some clients add a placeholder key to a call of a tool with an empty schema; the key
+    # changes no answer there, and refusing it would fail the first tool agents are told
+    # to call. Tools that take arguments stay strict (test_query_refuses_an_unknown_argument).
+    plain = await client.call_tool("list_model", {})
+    r = await client.call_tool("list_model", {"placeholder": ""})
+    assert not r.is_error and "datasets" in r.structured_content
+    assert r.structured_content["datasets"] == plain.structured_content["datasets"]
+    r = await client.call_tool("query", {"metrics": ["total_sales"], "filter": "x"})
+    assert r.is_error and "'filter'" in _text(r)
 
 
 @pytest.mark.anyio

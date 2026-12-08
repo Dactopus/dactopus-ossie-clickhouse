@@ -46,7 +46,8 @@ upgrade.
 - Pass a tool of the MCP server only the arguments it takes: a call with
   another key (`filter` for `filters`, `dimension`, `order`) was answered
   as if the key were absent, and is now refused with an error that names
-  the key and lists the arguments the tool takes.
+  the key and lists the arguments the tool takes. A tool that takes none,
+  `list_model`, ignores a key a client adds.
 - Rename one of two metrics that a question names alike, or a model's
   metric named like a dataset's field: a dot in a dataset's or metric's
   name let dataset `a`'s metric `b.c` and dataset `a.b`'s metric `c` both

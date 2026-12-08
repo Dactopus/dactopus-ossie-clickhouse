@@ -393,16 +393,22 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
     that declares another cardinality says so: this executor joins every relationship
     from ``from`` to ``to`` as many-to-one and does not read ``cardinality`` yet
     (docs/decisions/many-to-one.md). OneToOne holds that join too, so it is told to
-    declare the key, not that the join is many-to-one only."""
+    declare the key, not that the join is many-to-one only. A OneToMany relationship is
+    not told to declare a key on its target: by the declaration that is the many side."""
     keys = declared_keys(target)
     one_to_one = r.cardinality == OssieCardinality.ONE_TO_ONE
     # A OneToOne relationship was never said to be many-to-one: it is not joined.
+    one_to_many = r.cardinality == OssieCardinality.ONE_TO_MANY
     if not keys:
         what = "can be joined" if one_to_one else "is many-to-one"
         problem = (
             f"cannot prove relationship {r.name!r} {what}: {target.name!r} declares "
-            "no primary_key or unique_keys; declare the key its to_columns cover"
+            "no primary_key or unique_keys"
         )
+        # A OneToMany relationship makes 'to' the many side: a key declared there would
+        # be false, and ClickHouse does not enforce it, so the join would repeat rows.
+        if not one_to_many:
+            problem += "; declare the key its to_columns cover"
     elif not covers_key(r.to_columns, target):
         what = "is not joined" if one_to_one else "is not many-to-one"
         problem = (
@@ -411,7 +417,7 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
         )
     else:
         return None
-    if r.cardinality == OssieCardinality.ONE_TO_MANY:
+    if one_to_many:
         problem += (
             f"; the relationship declares cardinality {r.cardinality.value}, and this executor "
             "joins a relationship only from its 'from' dataset to its 'to' dataset as many-to-one"

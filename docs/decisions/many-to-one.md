@@ -14,7 +14,8 @@ side grouped by a dimension of the many side counts each of its rows
 once per group, over a spine of distinct keys ([A metric of the one side by the many side](one-side-by-many-side.md)).
 A refused relationship that declares `OneToMany` says so in the message, and
 says that this executor joins a relationship only from `from` to `to` as
-many-to-one. One that declares `OneToOne` is told to declare the key its
+many-to-one. It is not told to declare a key on `to`, which by the declaration is
+the many side. One that declares `OneToOne` is told to declare the key its
 `to_columns` cover: `OneToOne` holds `ManyToOne` too (each `from` row matches at
 most one `to` row, spec "Cardinality"), which is the join made.
 

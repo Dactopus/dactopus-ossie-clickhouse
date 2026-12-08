@@ -31,28 +31,44 @@ upgrade.
   its position, such as `datasets.0.fields.0.expression.dialects`, and the
   new key.
 - Rewrite what Ossie SQL no longer reads, because the spec's grammar has
-  none of it ([apache/ossie#841](https://github.com/apache/ossie/pull/841)):
-  `x::type` as `CAST(x AS type)`, `ARRAY[1, 2]` and `[1, 2]` as
-  `array(1, 2)`, `{...}` as `map(key, value)`, `x[i]` as
-  `arrayElement(x, i + 1)`, and a `*` outside `COUNT(*)`
-  (`COUNT(DISTINCT *)`, `COUNT(t.*)`, `myfn(*)`) as the columns it stands
-  for. `x LIKE ... ESCAPE ...`, an array literal such as `[1, 2]` and a
-  `*` can stay as they are in a `CLICKHOUSE` text of the expression;
-  `x[i]` and `{...}` cannot, because ClickHouse reads them otherwise. Remove the
+  none of it ([apache/ossie#841](https://github.com/apache/ossie/pull/841)),
+  in a field, a metric or a question:
+  - `x::type` as `CAST(x AS type)`.
+  - `ARRAY[1, 2]` and `[1, 2]` as `array(1, 2)`, and `x IN [1, 2]` as
+    `x IN (1, 2)`.
+  - `{...}` as `map(key, value)`.
+  - `x[i]` as `arrayElement(x, i)`, adding 1 to an index that is an
+    integer constant: `x[i]` counted from 0 here and `arrayElement`
+    counts from 1, so `tags[1]`, the second element, is
+    `arrayElement(tags, 2)`, and no question returns another number. A
+    column, an expression or a Map key stays as written: `tags[n]` as
+    `arrayElement(tags, n)`, `m['color']` as `arrayElement(m, 'color')`.
+  - `COUNT(DISTINCT *)` as `COUNT(DISTINCT a, b, ...)` with the columns it
+    stands for, never `COUNT(*)`, which counts repeats; another `*`
+    outside `COUNT(*)` (`COUNT(t.*)`, `myfn(*)`) as `COUNT(*)` or the
+    columns by name.
+  - `x LIKE ... ESCAPE ...` in a question as a test for the text as
+    written, where a `%` or `_` stands for itself: `x = 'text'`,
+    `CONTAINS(x, 'text')`, `STARTSWITH(x, 'text')` or
+    `ENDSWITH(x, 'text')`.
+
+  A field or metric can keep `x LIKE ... ESCAPE ...`, an array literal
+  such as `[1, 2]` or `x IN [1, 2]`, `COUNT(DISTINCT *)`, and `x[i]` with
+  a column, an expression or a Map key as the index, in a `CLICKHOUSE`
+  text of the expression. `x[i]` with an integer constant index cannot:
+  ClickHouse counts from 1, and this executor would send `x[i + 1]`.
+  `{...}` cannot, because this executor would rewrite it. Remove the
   expression's `sql` when you add the `CLICKHOUSE` text: `sql` is read
   first, and the `CLICKHOUSE` text only without it. A field or metric that
   writes one of these is hidden, with every metric and question over it,
   and `validate` names it; a question that writes one is refused, and has
   no `CLICKHOUSE` text to move it to. A `CLICKHOUSE` text is not affected.
   `COUNT(*)`, with `FILTER` or `OVER`, stays.
-- Expect `arrayElement(x, i)`, written for `x[i]`, to return the element
-  before the one `x[i]` returned: `x[i]` counted from 0 here, so `tags[1]`
-  was the second element, and `arrayElement(tags, 1)` is the first
-  (ClickHouse counts from 1). Add 1 to the index when you rewrite it.
 - Build a model in Python with
   `dactopus_ossie_clickhouse._vendor.ossie.OssieSemanticModel`, as
   `load_model` does: `OssieDocument` is now a base class without `name`
-  and `datasets`, so a model built with it no longer has either.
+  and `datasets`, so building it with either fails with "Extra inputs are
+  not permitted".
 - Pass a tool of the MCP server only the arguments it takes: a call with
   another key (`filter` for `filters`, `dimension`, `order`) was answered
   as if the key were absent, and is now refused with an error that names

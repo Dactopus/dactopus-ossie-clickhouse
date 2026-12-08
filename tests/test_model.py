@@ -13,7 +13,7 @@ from dactopus_ossie_clickhouse import SUPPORTED_VERSION, ModelError, load_model
 from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
-from dactopus_ossie_clickhouse.model import join_problems, overrides, time_zone
+from dactopus_ossie_clickhouse.model import check_model, join_problems, overrides, time_zone
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tpcds.yaml"
@@ -373,6 +373,70 @@ def test_a_planner_refuses_a_python_built_model_with_a_shared_question_name():
         "dataset 'a' metric 'b.c' and dataset 'a.b' metric 'c' are both asked for as 'a.b.c'; "
         "names compare without case, so rename one"
     ]
+
+
+def _python_built(edit=None) -> OssieSemanticModel:
+    """A model with one dataset ``a`` (field ``id``, metric ``m``) and one model metric
+    ``n``, as ``model_validate`` builds it: ``check_model`` has not read it."""
+    data = dotted("m", "z", "y", model_metric="n")
+    data["datasets"] = data["datasets"][:1]
+    if edit:
+        edit(data)
+    return OssieSemanticModel.model_validate(data)
+
+
+def _add_model_metric(name):
+    def edit(data):
+        data["metrics"].append({"name": name, "expression": {"sql": "SUM(a.id)"}})
+
+    return edit
+
+
+def _add_dataset_metric(name):
+    def edit(data):
+        data["datasets"][0]["metrics"].append({"name": name, "expression": {"sql": "SUM(id)"}})
+
+    return edit
+
+
+def _add_dataset_field(name):
+    def edit(data):
+        data["datasets"][0]["fields"].append({"name": name, "expression": {"sql": "id"}})
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("edit", "problem"),
+    [
+        (_add_model_metric("N"), "duplicate metric name 'N'"),
+        (_add_dataset_metric("M"), "duplicate field or metric in dataset 'a' name 'M'"),
+        (_add_dataset_metric("ID"), "duplicate field or metric in dataset 'a' name 'ID'"),
+        # fields come first, so the metric is the repeat
+        (_add_dataset_field("M"), "duplicate field or metric in dataset 'a' name 'm'"),
+        (_add_dataset_field("ID"), "duplicate field or metric in dataset 'a' name 'ID'"),
+    ],
+)
+def test_a_planner_refuses_a_python_built_model_with_a_repeated_name(edit, problem):
+    # load_model refuses these (_duplicates); the later metric of a Planner's would win.
+    model = _python_built(edit)
+    assert problem in check_model(model)
+    with pytest.raises(ModelError) as e:
+        Planner(model)
+    assert e.value.problems == [problem]
+
+
+def test_a_planner_refuses_a_python_built_model_with_a_repeated_dataset():
+    data = dotted("m", "A", "y")
+    with pytest.raises(ModelError) as e:
+        Planner(OssieSemanticModel.model_validate(data))
+    assert e.value.problems == ["duplicate dataset name 'A'"]
+
+
+def test_a_planner_builds_on_a_python_built_model_that_load_model_accepts():
+    model = _python_built()
+    assert check_model(model) == []
+    Planner(model)
 
 
 def test_a_planner_builds_on_a_python_built_model_without_a_shared_name():

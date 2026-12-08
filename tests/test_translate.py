@@ -541,6 +541,23 @@ def test_ossie_sql_refuses_vendor_syntax(text):
         parse(text, question=True)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "orders.amount IN (SELECT * FROM x)",
+        "EXISTS(SELECT *)",
+        "(SELECT *) > 1",
+        "x::int IN (SELECT 1)",
+    ],
+)
+def test_a_subquery_is_refused_as_one_before_its_star_or_its_syntax(text):
+    # Refused for what it is, not for the star in it or another vendor form.
+    for kwargs in ({}, {"question": True}, {"named": True}):
+        with pytest.raises(ValueError, match="is not allowed in an Ossie expression") as e:
+            parse(text, **kwargs)
+        assert "'*'" not in str(e.value) and "'::'" not in str(e.value)
+
+
 def test_a_reserved_call_is_refused_for_the_call_not_for_its_star():
     with pytest.raises(ValueError, match="METRIC"):
         parse("METRIC(*)")

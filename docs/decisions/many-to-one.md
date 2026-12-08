@@ -44,17 +44,27 @@ beyond Layer 3 ([Answers beyond Layer 3](beyond-layer-3.md)) stay, and
 answer.
 
 Two datasets joined by `OneToOne` each reach the other. The root of a
-question with a metric is the dataset its aggregates take arguments from
-(section 5.4); a `FILTER` that reads the other dataset does not count
-(section 5.2). With metrics of both, each is answered from its own dataset
-and the rows are merged ([Stitch metrics of several facts](stitching.md)).
-A question with no metric is rooted at the dataset of its dimension
-(section 5.6: a filter does not affect the anchor), and one with dimensions
-of both has two anchors, which section 5.6 refuses as ambiguous, and the
-planner refuses it. The home or the anchor is chosen over
-the other only between datasets joined by `OneToOne` alone: two
-relationships of `ManyToOne` between the same pair, or a cycle, stay
+question is the home of its aggregates (section 5.4), and an aggregate's
+home is the dataset it takes arguments from: a `FILTER` that reads the
+other dataset does not count (section 5.2). An aggregate whose arguments
+read no dataset, `COUNT(*)`, takes the datasets of its `FILTER`, which
+names the rows it counts ([Evaluate each aggregate over its own dataset](components.md)). Where no
+aggregate reads a dataset, a metric with no column such as
+`CURRENT_TIMESTAMP` included, the root is the dataset of the question's
+dimension (section 5.6: a filter does not affect the anchor), and one with
+dimensions of both has two anchors, which section 5.6 refuses as ambiguous,
+and the planner refuses it. With metrics of both, each is answered from its
+own dataset and the rows are merged
+([Stitch metrics of several facts](stitching.md)). The home or the anchor
+is chosen over the other only between datasets joined by `OneToOne` alone:
+two relationships of `ManyToOne` between the same pair, or a cycle, stay
 ambiguous as they were before `cardinality` was read.
+
+Where the metrics of a question have one home and a `HAVING` aggregates the
+other dataset's rows, the metrics decide the root, and the `HAVING` is
+refused as it is over a `ManyToOne` relationship: the message names the
+filter and the root. A single aggregate that reads both datasets has no home,
+and the refusal says so.
 
 The messages for a refused step name the side where it ends: `to_columns`
 and `to` for a step from `from`, `from_columns` and `from` for one from

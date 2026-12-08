@@ -31,12 +31,15 @@ upgrade.
   from `to` to `from` as well as from `from` to `to`. Each direction needs
   its end to have a key that its columns cover: `to_columns` for the step to
   `to`, `from_columns` for the step to `from`. `validate` reports a
-  direction that has none, and only that direction is lost. A question with
-  a metric starts from the dataset its aggregates take arguments from; a
-  `FILTER` that reads the other dataset does not move it. A question with no
-  metric starts from the dataset of its dimension, and one with dimensions
-  of both datasets and no metric is refused as ambiguous: add a metric of
-  one of them. The step from `to` to `from` can give `from` a second path,
+  direction that has none, and only that direction is lost. A question
+  starts from the dataset its aggregates take arguments from; a `FILTER` that
+  reads the other dataset does not move it, except for `COUNT(*)`, which has
+  no argument and counts the rows of the dataset its `FILTER` reads. Where no
+  aggregate reads a dataset, the question starts from the dataset of its
+  dimension: a metric that reads no column (`CURRENT_TIMESTAMP`) by
+  `profiles.tier` with a filter on `customers` starts from `profiles`. One
+  with dimensions of both datasets and no aggregate that reads a dataset is
+  refused as ambiguous: add a metric of one of them. The step from `to` to `from` can give `from` a second path,
   and a question that could use either is now refused as ambiguous, even if
   one path is shorter (spec section 4). A model that relates `orders` to
   `customers` and also `orders` to `profiles`, with `profiles` one to one

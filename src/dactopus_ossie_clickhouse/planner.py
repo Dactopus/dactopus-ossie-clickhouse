@@ -32,10 +32,12 @@ from dactopus_ossie_clickhouse._vendor.ossie import (
 )
 from dactopus_ossie_clickhouse.model import (
     SOURCE_QUALIFIER,
+    ModelError,
     all_metrics,
     covers_key,
     declared_keys,
     join_problem,
+    question_name_problems,
     reads_source,
     suggest,
     time_zone,
@@ -809,6 +811,10 @@ class Planner:
 
     def __post_init__(self):
         self._zone = time_zone(self.model)
+        if problems := question_name_problems(self.model):
+            # A model built in Python skips check_model, and two metrics of one question
+            # name would silently become one.
+            raise ModelError(problems)
         # Spec: unquoted identifiers are case-insensitive; index by upper case,
         # but always emit the physical names as written in the model.
         self._datasets = {d.name.upper(): d for d in self.model.datasets}

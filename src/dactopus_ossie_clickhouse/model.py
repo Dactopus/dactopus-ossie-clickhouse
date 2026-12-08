@@ -248,7 +248,7 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
 
     for m in doc.metrics or []:
         problems += _dialect_check(f"metric {m.name!r}", m.expression)
-    problems += _question_names(doc)
+    problems += question_name_problems(doc)
 
     for r in doc.relationships or []:
         if len(r.from_columns) != len(r.to_columns):
@@ -284,14 +284,15 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
     return problems
 
 
-def _question_names(doc: OssieSemanticModel) -> list[str]:
+def question_name_problems(doc: OssieSemanticModel) -> list[str]:
     """Metrics and fields a question cannot tell apart. A name has no quoting, so a dot
     in a dataset's or metric's name lets two metrics share one question name: dataset
     ``a``'s metric ``b.c`` and dataset ``a.b``'s metric ``c`` are both ``a.b.c``, as
     are the model's metric ``a.b`` and dataset ``a``'s metric ``b``. The model's metric
     ``a.b`` also shares its name with dataset ``a``'s field ``b``, which a filter or an
     ``order_by`` would read instead. Names resolve case-insensitively. Two metrics of
-    one scope are ``_duplicates``' to report."""
+    one scope are ``_duplicates``' to report. The planner calls it too: a model built in
+    Python skips ``check_model``."""
     groups: dict[str, dict[str | None, str]] = {}
     for name, m, d in all_metrics(doc):
         scope = d.name.upper() if d else None

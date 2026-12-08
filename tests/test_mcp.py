@@ -266,6 +266,54 @@ async def test_query_and_error(client):
     assert "\n" not in r.structured_content["error"]
 
 
+def _text(r) -> str:
+    return " ".join(c.text for c in r.content)
+
+
+@pytest.mark.anyio
+async def test_query_refuses_an_unknown_argument_and_names_it(client):
+    # The SDK drops a key the function does not declare, so `filter` once got an answer
+    # with no filter at all (Dactopus/upstream#124).
+    r = await client.call_tool(
+        "query", {"metrics": ["total_sales"], "filter": "date_dim.d_year = 1998"}
+    )
+    assert r.is_error and r.structured_content is None
+    text = _text(r)
+    assert "'filter'" in text and "use filters, a list" in text
+    assert "metrics, dimensions, filters, order_by, limit" in text
+    r = await client.call_tool("query", {"metrics": ["total_sales"], "dimension": ["item.i_brand"]})
+    assert r.is_error
+    text = _text(r)
+    assert "'dimension'" in text and "use filters" not in text
+    assert "metrics, dimensions, filters, order_by, limit" in text
+    r = await client.call_tool("query", {"metrics": ["total_sales"], "order": "x", "b": 1, "a": 2})
+    assert r.is_error and "'a', 'b', 'order'" in _text(r)  # all of them, in a fixed order
+
+
+@pytest.mark.anyio
+async def test_other_tools_refuse_an_unknown_argument_too(client):
+    for tool, args, allowed in [
+        ("list_model", {"verbose": True}, "none"),
+        ("search_model", {"text": "profit", "query": "x"}, "text"),
+        ("describe_object", {"name": "total_sales", "object": "x"}, "name"),
+    ]:
+        r = await client.call_tool(tool, args)
+        assert r.is_error, tool
+        assert f"allowed: {allowed}" in _text(r), tool
+
+
+@pytest.mark.anyio
+async def test_query_filters_must_be_a_list_and_an_empty_one_is_no_filter(client):
+    r = await client.call_tool(
+        "query", {"metrics": ["total_sales"], "filters": "date_dim.d_year = 1998"}
+    )
+    assert r.is_error and "filters" in _text(r)  # a string is a validation error, as before
+    plain = (await client.call_tool("query", {"metrics": ["total_sales"]})).structured_content
+    r = await client.call_tool("query", {"metrics": ["total_sales"], "filters": []})
+    assert not r.is_error and r.structured_content == plain
+    assert "WHERE" not in plain["sql"]
+
+
 @pytest.mark.anyio
 async def test_list_model_reports_an_unreadable_clock(tpcds):
     """The model still comes back when the clock cannot be read, with the reason."""

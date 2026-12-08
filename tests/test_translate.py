@@ -711,10 +711,10 @@ SUBSCRIPT_WAYS = {
     "tags[0]": ("arrayElement(tags, 1)", False),
     "date[1]": ("arrayElement(date, 2)", False),
     "values[1]": ("arrayElement(values, 2)", False),
-    "CASE WHEN a THEN b END[1]": ("arrayElement(x, 2)", False),
-    "f(x)[1]": ("arrayElement(x, 2)", False),
-    "f(x)[n]": ("arrayElement(x, n)", True),
-    "[10, 20][1]": ("arrayElement(x, 2)", False),
+    "CASE WHEN a THEN b END[1]": ("arrayElement(<the array>, 2)", False),
+    "f(x)[1]": ("arrayElement(<the array>, 2)", False),
+    "f(x)[n]": ("arrayElement(<the array>, n)", True),
+    "[10, 20][1]": ("arrayElement(<the array>, 2)", False),
     "tags[n]": ("arrayElement(tags, n)", True),
     "m['color']": ("arrayElement(m, 'color')", True),
     "date[n]": ("arrayElement(date, n)", True),
@@ -736,6 +736,19 @@ def test_a_subscript_is_advised_by_its_index(text):
         with pytest.raises(ValueError) as e:
             parse(text, **kwargs)
         assert advice in str(e.value) and CLICKHOUSE_TEXT not in str(e.value)
+
+
+# The advice names the subject only when it is a column. A placeholder such as `x` can be
+# a column of the model (`f(x)[1]`), and would be read as one.
+@pytest.mark.parametrize(
+    "text", ["f(x)[1]", "f(x)[n]", "f(x)[0]", "(a + b)[n]", "CASE WHEN x THEN y END[1]"]
+)
+def test_a_subscript_of_a_subject_that_is_no_column_names_no_column(text):
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    message = str(e.value).removesuffix(f": {text!r}")
+    assert "arrayElement(<the array>, " in message
+    assert "arrayElement(x" not in message and "arrayElement(a" not in message
 
 
 def test_a_slice_is_advised_as_arraySlice():

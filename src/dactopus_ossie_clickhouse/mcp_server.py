@@ -20,10 +20,10 @@ from collections.abc import Callable
 from importlib.metadata import version
 from typing import Any
 
-from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
+from dactopus_ossie_clickhouse._vendor.ossie import OssieCardinality, OssieSemanticModel
 from dactopus_ossie_clickhouse.access import Policy
 from dactopus_ossie_clickhouse.executor import Executor, connect
-from dactopus_ossie_clickhouse.model import all_metrics, time_zone
+from dactopus_ossie_clickhouse.model import all_metrics, declared_cardinality, time_zone
 from dactopus_ossie_clickhouse.planner import PlanError, Query
 from dactopus_ossie_clickhouse.translate import pick_expression
 
@@ -57,7 +57,9 @@ def summary(model: OssieSemanticModel, clock: dict[str, Any] | None = None) -> d
         **_ai(model),
         "datasets": [_brief(d, fields=len(d.fields or [])) for d in model.datasets],
         "metrics": [_brief(m, name=name) for name, m, _ in all_metrics(model)],
-        "relationships": [f"{r.from_dataset} -> {r.to}" for r in model.relationships or []],
+        "relationships": [
+            f"{r.from_dataset} -> {r.to}{_cardinality(r)}" for r in model.relationships or []
+        ],
         "time_zone": time_zone(model),
         **(clock or {}),
         "usage": (
@@ -126,8 +128,19 @@ def search(model: OssieSemanticModel, text: str, limit: int = 20) -> list[dict[s
     return objects[:limit] + metrics[:limit]
 
 
+def _cardinality(r) -> str:
+    """The declared cardinality in parentheses after a space, unless it is the default
+    ManyToOne, so an agent sees which way a step crosses the relationship (spec,
+    Layer 3 section 4); else empty."""
+    declared = declared_cardinality(r)
+    return "" if declared == OssieCardinality.MANY_TO_ONE else f" ({declared.value})"
+
+
 def _edge(r) -> str:
-    return f"{r.from_dataset}({', '.join(r.from_columns)}) -> {r.to}({', '.join(r.to_columns)})"
+    return (
+        f"{r.from_dataset}({', '.join(r.from_columns)}) -> {r.to}({', '.join(r.to_columns)})"
+        f"{_cardinality(r)}"
+    )
 
 
 def describe(model: OssieSemanticModel, name: str) -> dict[str, Any]:

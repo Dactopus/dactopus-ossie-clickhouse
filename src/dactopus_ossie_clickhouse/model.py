@@ -13,6 +13,7 @@ import difflib
 import json
 import zoneinfo
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
@@ -390,59 +391,145 @@ def covers_key(columns: list[str], ds: OssieDataset) -> bool:
     return any(cols >= {c.upper() for c in k} for k in declared_keys(ds))
 
 
-def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
-    """Why ``r`` cannot be joined as many-to-one, or None when it can. A relationship
-    that declares another cardinality says so: this executor joins every relationship
-    from ``from`` to ``to`` as many-to-one and does not read ``cardinality`` yet
-    (docs/decisions/many-to-one.md). OneToOne holds that join too, so it is told to
-    declare the key, not that the join is many-to-one only. A OneToMany relationship is
-    not told to declare a key on its target: by the declaration that is the many side."""
-    keys = declared_keys(target)
-    one_to_one = r.cardinality == OssieCardinality.ONE_TO_ONE
-    # A OneToOne relationship was never said to be many-to-one: it is not joined.
-    one_to_many = r.cardinality == OssieCardinality.ONE_TO_MANY
-    if not keys:
-        what = "can be joined" if one_to_one else "is many-to-one"
+@dataclass(frozen=True)
+class Step:
+    """A relationship crossed in one direction (spec, Layer 3 section 4): from ``from`` to
+    ``to`` when its declared cardinality is ManyToOne (the default) or OneToOne, from
+    ``to`` to ``from`` when it is OneToMany or OneToOne. The planner walks steps, never
+    relationships: ``start`` and ``end`` are the datasets the step joins, and the
+    columns are the relationship's, each on the side it belongs to, as the model writes
+    them. ``problem`` is why it cannot be joined (join_problem), None when it can."""
+
+    relationship: OssieRelationship
+    forward: bool  # from `from` to `to`
+    problem: str | None = None
+
+    @property
+    def name(self) -> str:
+        return self.relationship.name
+
+    @property
+    def cardinality(self) -> OssieCardinality:
+        return declared_cardinality(self.relationship)
+
+    @property
+    def start(self) -> str:
+        r = self.relationship
+        return r.from_dataset if self.forward else r.to
+
+    @property
+    def end(self) -> str:
+        r = self.relationship
+        return r.to if self.forward else r.from_dataset
+
+    @property
+    def start_columns(self) -> list[str]:
+        r = self.relationship
+        return r.from_columns if self.forward else r.to_columns
+
+    @property
+    def end_columns(self) -> list[str]:
+        r = self.relationship
+        return r.to_columns if self.forward else r.from_columns
+
+
+def declared_cardinality(r: OssieRelationship) -> OssieCardinality:
+    return r.cardinality or OssieCardinality.MANY_TO_ONE
+
+
+def relationship_steps(r: OssieRelationship, datasets: Mapping[str, OssieDataset]) -> list[Step]:
+    """The steps ``r`` gives by its declared cardinality, forward first, each with its
+    problem; ``datasets`` by upper-cased name, and both of ``r`` in it."""
+    cardinality = declared_cardinality(r)
+    found = []
+    if cardinality != OssieCardinality.ONE_TO_MANY:
+        found.append((True, r.to_columns, datasets[r.to.upper()]))
+    if cardinality != OssieCardinality.MANY_TO_ONE:
+        found.append((False, r.from_columns, datasets[r.from_dataset.upper()]))
+    return [
+        Step(r, forward, _step_problem(r, forward, columns, end)) for forward, columns, end in found
+    ]
+
+
+def steps(doc: OssieSemanticModel) -> list[Step]:
+    """The steps a planner walks, in the model's order. A self-relationship gives none
+    (spec, Layer 3 section 4). A OneToOne relationship whose one side fails
+    join_problem() gives only the other step: one side's missing key does not take away
+    the other direction. A step that fails and has no such partner stays, and the
+    planner refuses a question that crosses it with the problem."""
+    datasets = {d.name.upper(): d for d in doc.datasets}
+    out = []
+    for r in doc.relationships or []:
+        if r.from_dataset.upper() not in datasets or r.to.upper() not in datasets:
+            continue
+        if r.from_dataset.upper() == r.to.upper():
+            continue
+        found = relationship_steps(r, datasets)
+        if len(found) == 2 and sum(s.problem is None for s in found) == 1:
+            found = [s for s in found if s.problem is None]
+        out.extend(found)
+    return out
+
+
+def _step_problem(
+    r: OssieRelationship, forward: bool, columns: list[str], end: OssieDataset
+) -> str | None:
+    """Why the step that ends at ``end``, joined on ``columns`` of it, cannot be
+    joined, or None. Each row where the step starts must match at most one row where it
+    ends, which is a key of ``end`` that ``columns`` cover: ClickHouse does not enforce
+    one, so nothing else rules out that the join repeats a row
+    (docs/decisions/many-to-one.md)."""
+    cardinality = declared_cardinality(r)
+    side = "to_columns" if forward else "from_columns"
+    start = r.from_dataset if forward else r.to
+    if cardinality == OssieCardinality.ONE_TO_ONE:
+        # Both sides of a OneToOne are one side: each step needs the key of its own end.
+        claim = f"can be joined from {start!r} to {end.name!r}"
+        refusal = f"is not joined from {start!r} to {end.name!r}"
+    elif forward:
+        claim, refusal = "is many-to-one", "is not many-to-one"
+    else:
+        claim, refusal = "is one-to-many", "is not one-to-many"
+    if not declared_keys(end):
         problem = (
-            f"cannot prove relationship {r.name!r} {what}: {target.name!r} declares "
-            "no primary_key or unique_keys"
+            f"cannot prove relationship {r.name!r} {claim}: {end.name!r} declares "
+            f"no primary_key or unique_keys; declare the key its {side} cover"
         )
-        # A OneToMany relationship makes 'to' the many side: a key declared there would
-        # be false, and ClickHouse does not enforce it, so the join would repeat rows.
-        if not one_to_many:
-            problem += "; declare the key its to_columns cover"
-    elif not covers_key(r.to_columns, target):
-        what = "is not joined" if one_to_one else "is not many-to-one"
+    elif not covers_key(columns, end):
         problem = (
-            f"relationship {r.name!r} {what}: to_columns "
-            f"{r.to_columns} do not cover a primary or unique key of {target.name!r}"
+            f"relationship {r.name!r} {refusal}: {side} "
+            f"{columns} do not cover a primary or unique key of {end.name!r}"
         )
+        if cardinality == OssieCardinality.ONE_TO_ONE:
+            # A dataset with a primary_key cannot declare another: what it adds is a
+            # unique key.
+            declare = "a unique_keys entry" if end.primary_key else "the primary_key or unique_keys"
+            problem += (
+                f"; the relationship declares cardinality {cardinality.value}, so a step "
+                f"ends at a key of its end: declare {declare} of {end.name!r} that "
+                f"{side} cover"
+            )
     else:
         return None
-    if one_to_many:
-        problem += (
-            f"; the relationship declares cardinality {r.cardinality.value}, and this executor "
-            "joins a relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
-        )
-    elif one_to_one and keys:
-        # Spec, "Cardinality": OneToOne is ManyToOne and OneToMany at once, so each 'from'
-        # row matches at most one 'to' row, which is the join made. A target without a
-        # key already got the way out. A target with a primary_key cannot declare another:
-        # what it adds is a unique key.
-        declare = "a unique_keys entry" if target.primary_key else "the primary_key or unique_keys"
-        problem += (
-            f"; the relationship declares cardinality {r.cardinality.value}, which this "
-            f"executor joins as it joins many-to-one, from a declared key: declare {declare} "
-            f"of {target.name!r} that to_columns cover"
-        )
     return problem
 
 
+def join_problem(step: Step) -> str | None:
+    """Why ``step`` cannot be joined, or None when it can."""
+    return step.problem
+
+
 def join_problems(doc: OssieSemanticModel) -> list[str]:
-    """join_problem() for every relationship; the planner refuses these at query time."""
-    datasets = {d.name: d for d in doc.datasets}
-    found = (join_problem(r, datasets[r.to]) for r in doc.relationships or [] if r.to in datasets)
-    return [p for p in found if p]
+    """The problem of every step of every relationship, a self-relationship's too; the
+    planner refuses a question that crosses one of these at query time."""
+    datasets = {d.name.upper(): d for d in doc.datasets}
+    return [
+        s.problem
+        for r in doc.relationships or []
+        if r.from_dataset.upper() in datasets and r.to.upper() in datasets
+        for s in relationship_steps(r, datasets)
+        if s.problem
+    ]
 
 
 def _unknown_fields(names: list[str], ds: OssieDataset) -> list[str]:

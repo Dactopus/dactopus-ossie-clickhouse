@@ -14,6 +14,28 @@ upgrade.
 
 ## Unreleased
 
+- Expect a relationship that declares `cardinality: OneToMany` to be joined
+  from `to` to `from`, as the spec's Layer 3 defines a step
+  ([apache/ossie#794](https://github.com/apache/ossie/pull/794)). It was
+  refused before. A question for the `to` dataset's metric by a field of
+  `from` now answers with a `LEFT JOIN` from `to`.
+  `from` never joins `to`: a metric of `from` by a field of `to` is
+  answered as it is for a relationship declared from `to` as `ManyToOne`.
+  The key is now asked on `from`: `from_columns` must cover its primary or
+  unique key, and `validate` names `from_columns` and `from` when they do
+  not. A key on `to` is no longer asked for.
+- Expect a relationship that declares `cardinality: OneToOne` to be joined
+  from `to` to `from` as well as from `from` to `to`. Each direction needs
+  its end to have a key that its columns cover: `to_columns` for the step to
+  `to`, `from_columns` for the step to `from`. `validate` reports a
+  direction that has none, and only that direction is lost. A question with
+  a metric starts from the dataset of the metric. A question of dimensions
+  of both datasets and no metric is refused as ambiguous: add a metric.
+- Read `validate` messages for `OneToMany` and `OneToOne` relationships
+  anew: they name the side where a step ends and the columns that must
+  cover its key, and no longer say that the executor joins only from `from`
+  to `to`. A relationship without `cardinality`, or with `ManyToOne`, is
+  checked and reported as before.
 - Replace the Ossie SQL text of a field or metric that calls a server
   function named `metric` with a `CLICKHOUSE` one, or rename the
   function: the spec reserves the name `METRIC` in Ossie SQL, so such a

@@ -576,11 +576,21 @@ def _shape_problem(node: exp.Expression) -> str | None:
 # (compliance/expressions/invalid.txt, apache/ossie#841). SQLGlot reads `x::int` as the
 # Cast of CAST(x AS INT), which is valid, so `::`, and with it `[` and `{`, are found in
 # the tokens, where a string, a quoted name or a comment holding one is not.
+_CLICKHOUSE_TEXT = "put the expression in a CLICKHOUSE text, which is ClickHouse's own"
 _VENDOR_TOKENS = {
     TokenType.DCOLON: "'::' casts are not part of Ossie SQL; write CAST(x AS type)",
-    TokenType.L_BRACKET: "'[...]' arrays and subscripts are not part of Ossie SQL",
-    TokenType.L_BRACE: "'{...}' literals are not part of Ossie SQL",
+    TokenType.L_BRACKET: (
+        "'[...]' arrays and subscripts are not part of Ossie SQL; write arrayElement(x, i) "
+        f"(the index starts at 1), or {_CLICKHOUSE_TEXT}"
+    ),
+    TokenType.L_BRACE: f"'{{...}}' literals are not part of Ossie SQL; {_CLICKHOUSE_TEXT}",
 }
+# The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
+# "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
+_STAR = (
+    "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows; write COUNT(*), "
+    f"or name the columns, or {_CLICKHOUSE_TEXT}"
+)
 
 
 def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
@@ -595,12 +605,13 @@ def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
         if token.token_type in _VENDOR_TOKENS:
             return _VENDOR_TOKENS[token.token_type]
     if tree.find(exp.Escape):
-        return "LIKE ... ESCAPE is not part of Ossie SQL"
+        return f"LIKE ... ESCAPE is not part of Ossie SQL; {_CLICKHOUSE_TEXT}"
     for star in tree.find_all(exp.Star):
-        # `t.*` is a Column holding the Star: judge the Column's place.
-        node = star.parent if isinstance(star.parent, exp.Column) else star
-        if not isinstance(node.parent, exp.Func):
-            return "'*' is only valid as the argument of a function call, as in COUNT(*)"
+        # COUNT(*) is the Count whose argument is the Star itself. AGG(*) and METRIC(*)
+        # are refused for the call, not for the star.
+        counts = isinstance(star.parent, exp.Count) and star.arg_key == "this"
+        if not counts and not (agg_call(star.parent) or metric_call(star.parent)):
+            return _STAR
     return None
 
 

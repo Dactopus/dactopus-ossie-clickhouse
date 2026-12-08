@@ -136,6 +136,8 @@ VENDOR_SYNTAX_TREES = [
     ("x LIKE 'a!%' ESCAPE '!'", exp.Escape, None),
     ("*", exp.Star, None),
     ("t.*", exp.Column, None),
+    ("COUNT(DISTINCT *)", exp.Count, None),
+    ("COUNT(t.*)", exp.Count, None),
 ]
 
 
@@ -155,6 +157,14 @@ def test_sqlglot_parses_vendor_syntax_ossie_sql_lacks(text, node, same_as):
             f"SQLGlot {sqlglot.__version__} no longer reads {text!r} as {same_as!r}: "
             "_vendor_syntax in translate.py may read the tree instead of the tokens"
         )
+
+
+def test_sqlglot_reads_count_star_as_a_count_of_a_star():
+    # What _vendor_syntax in translate.py allows of `*`: the Star that is the argument of a Count.
+    star = sqlglot.parse_one("COUNT(*) FILTER (WHERE a > 1)", read=OssieSQL).find(exp.Star)
+    assert isinstance(star.parent, exp.Count) and star.arg_key == "this", (
+        f"SQLGlot {sqlglot.__version__} reads COUNT(*) another way: check _vendor_syntax"
+    )
 
 
 # A window's ORDER BY without NULLS FIRST | LAST has the spec's default, NULL as the largest

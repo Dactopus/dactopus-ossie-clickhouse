@@ -1,31 +1,69 @@
-# Many-to-one inferred from keys
+# Steps from cardinality, joined on keys
 
-Since apache/ossie#794 the spec has an optional relationship attribute
-`cardinality` (`ManyToOne` by default, `OneToMany`, `OneToOne`), read from
-`from` to `to`, and informational only. This executor does not read it yet.
-A relationship is used only when its `to_columns` cover the primary key or a
-unique key of the target, which is what makes a `LEFT JOIN` safe against
-fan-out. A row filter on the many
-side of a relationship is a semi-join
-([Semi-joins for filters on the many side](semi-joins.md)), and metrics
-of several facts are stitched
-([Stitch metrics of several facts](stitching.md)). A metric of the one
-side grouped by a dimension of the many side counts each of its rows
-once per group, over a spine of distinct keys ([A metric of the one side by the many side](one-side-by-many-side.md)).
-A refused relationship that declares `OneToMany` says so in the message, and
-says that this executor joins a relationship only from `from` to `to` as
-many-to-one. It is not told to declare a key on `to`, which by the declaration is
-the many side. One that declares `OneToOne` is told to declare the key its
-`to_columns` cover: `OneToOne` holds `ManyToOne` too (each `from` row matches at
-most one `to` row, spec "Cardinality"), which is the join made.
+The spec's Layer 3 (apache/ossie#794, section 4) joins along steps. A step
+crosses a relationship from `from` to `to` when its declared `cardinality`
+is `ManyToOne` (the default when none is declared) or `OneToOne`, and from
+`to` to `from` when it is `OneToMany` or `OneToOne`. A path is a sequence of
+steps, and a self-relationship gives no step. The planner builds the steps
+once from the model (`model.steps`) and walks them: root choice, paths,
+joins, semi-joins, stitching and the spine of
+[A metric of the one side by the many side](one-side-by-many-side.md) all
+read a step's start and end, never a relationship's own `from` and `to`.
+The model is never rewritten, and the `ON` of a join uses the columns as the
+model writes them, each on its own side.
+
+A step is joined only when the columns on the side where it ends cover the
+primary key or a unique key of that dataset. That is what makes a `LEFT
+JOIN` safe against fan-out: each row where the step starts matches at most
+one row where it ends. The spec asks for no key and takes the declaration
+on trust; ClickHouse does not enforce keys, so this executor asks for the
+proof.
+
+| Declared | Steps | Key asked on |
+| --- | --- | --- |
+| absent, `ManyToOne` | `from` to `to` | `to`, covered by `to_columns` |
+| `OneToMany` | `to` to `from` | `from`, covered by `from_columns` |
+| `OneToOne` | both | each end, by the columns on its side |
+
+A relationship that fails the check is reported by `validate`, and a
+question that crosses it is refused with the same message. A `OneToOne`
+whose one side fails loses only that step: the other direction stays, so
+a missing key on one dataset does not take away the question the other
+one answers. When both sides fail, both steps stay and a question that needs
+either is refused. `OneToMany` makes `to` the many side, so it is not asked
+for a key.
+
+A metric of the dataset a `OneToMany` relationship starts at, by a field
+of the dataset it points to, is not a step: `customers` does not join
+`visits`. It is answered over a spine by
+[the bridge](one-side-by-many-side.md), as the same question is for a
+relationship declared from `visits` as `ManyToOne`. The spec's compliance
+case `e26_no_step_from_one_side` raises `E_NO_PATH` for it; the answers
+beyond Layer 3 ([Answers beyond Layer 3](beyond-layer-3.md)) stay, and
+`tests/test_cardinality.py` pins both the absence of the step and the
+answer.
+
+Two datasets joined by `OneToOne` each reach the other. The root of a
+question with a metric is the metric's dataset (section 5.4); with metrics
+of both, each is answered from its own dataset and the rows are merged
+([Stitch metrics of several facts](stitching.md)). A question of dimensions
+of both and no metric has two anchors, which section 5.6 refuses as
+ambiguous, and the planner refuses it. The metric's dataset is chosen over
+the other only between datasets joined by `OneToOne` alone: two
+relationships of `ManyToOne` between the same pair, or a cycle, stay
+ambiguous as they were before `cardinality` was read.
+
+The messages for a refused step name the side where it ends: `to_columns`
+and `to` for a step from `from`, `from_columns` and `from` for one from
+`to`. The wording for a step of `ManyToOne` has not changed, and some of
+the planner's refusals still say "many-to-one relationships" for steps:
+each step is many-to-one from where it starts.
 
 The spec's change log (spec.md, line 1070 at the vendored commit) says that
 consumers that assume `from` is the many side must read `cardinality`. This
-executor assumes it and still complies: no relationship is joined unless its
-`to_columns` cover a primary or unique key of the target, so each `from` row
-matches at most one `to` row whatever `cardinality` declares, and no row
-repeats. A `OneToMany` relationship that covers a key joins the same way, as its
-keys prove it.
+executor reads it. Until then it complied by joining a relationship only
+when its `to_columns` cover a key of `to`, which kept each `from` row to at
+most one `to` row whatever `cardinality` declared.
 
 The spec at the vendored commit describes `to_columns` as an array of field
 names in the `to` dataset and asks for no key. Covering, a superset of a key,
@@ -38,8 +76,13 @@ ignore the extra columns. The cost is memory: ClickHouse (checked on
 26.9) runs a join on more than the dictionary key as a hash join that
 loads the whole dictionary, not as a direct key lookup.
 
-Two points are stricter than that validator. A relationship whose
-`to_columns` cover no key is refused, where the validator only warns. A
-target with no declared key is refused too, where the validator skips the
-check: nothing then rules out fan-out. The model still loads; questions
-that need such a join fail, and `validate` reports the relationship.
+Two points are stricter than that validator. A relationship whose columns
+on the side where a step ends cover no key is refused, where the validator
+only warns. A dataset at the end of a step with no declared key is refused
+too, where the validator skips the check: nothing then rules out fan-out.
+The model still loads; questions that need such a join fail, and `validate`
+reports the relationship.
+
+A row filter on the many side of a step is a semi-join
+([Semi-joins for filters on the many side](semi-joins.md)), and metrics of
+several facts are stitched ([Stitch metrics of several facts](stitching.md)).

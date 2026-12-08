@@ -87,9 +87,9 @@ one question from an agent followed to its SQL, line by line, and two
 questions it refuses.
 
 - One question is one ClickHouse `SELECT`, built from the model alone:
-  datasets from `source`, joins from `relationships`, many-to-one only,
-  as the primary and unique keys show. The same question and model always
-  give the same SQL.
+  datasets from `source`, joins from `relationships` in the direction
+  each one's `cardinality` gives, each on a key of the dataset it reaches.
+  The same question and model always give the same SQL.
 - No row is counted twice. ClickHouse does not enforce unique keys, so a
   joined dataset is read as its distinct values where a repeat would
   change a sum. A filter on rows that reference the counted ones keeps
@@ -170,9 +170,11 @@ data must already be in ClickHouse.
 
 ## Limits
 
-- Joins are many-to-one only, inferred from primary and unique keys, along
-  one path to each dataset: two paths to the same dataset are refused as
-  ambiguous.
+- A relationship is joined in the direction its `cardinality` gives: from
+  `from` to `to` for `ManyToOne` (the default), from `to` to `from` for
+  `OneToMany`, both ways for `OneToOne`. Each join needs the columns on the
+  dataset it reaches to cover a primary or unique key of it, along one path
+  to each dataset: two paths to the same dataset are refused as ambiguous.
 - A metric over several datasets needs every dimension and row filter
   reachable from the dataset of each of its aggregates, as Layer 3
   requires; otherwise the question is refused with a message that says

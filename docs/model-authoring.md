@@ -52,13 +52,38 @@ name that is not a field is refused when the model loads. A join reads the
 columns the fields read: with a field `order_id` whose expression is
 `o_orderkey`, `to_columns: [order_id]` joins on `o_orderkey`.
 
-Keys are not decoration: a relationship is used only when its
-`to_columns` cover (include all fields of) the primary key or a unique
-key of the target dataset. That is how the planner knows the join is
-many-to-one and cannot multiply fact rows; extra fields, such as a
-`tenant_id` next to the key, only narrow the match. A dimension dataset
-without a declared key is unreachable. A relationship is hidden from a
-user who cannot read one of its fields, like a metric that reads one.
+Keys are not decoration: a relationship is joined only when the columns
+on the side where the join ends cover (include all fields of) the primary
+key or a unique key of that dataset. For a relationship declared from the
+fact to the dimension, that is `to_columns` and the dimension. That is
+how the planner knows the join is many-to-one and cannot multiply fact
+rows; extra fields, such as a `tenant_id` next to the key, only narrow
+the match. A dimension dataset without a declared key is unreachable. A
+relationship is hidden from a user who cannot read one of its fields,
+like a metric that reads one.
+
+A relationship may also be declared from the one side. Its optional
+`cardinality` says which side has the key:
+
+- absent or `ManyToOne`: each `from` row matches at most one `to` row. The
+  planner joins from `from` to `to`, and `to_columns` must cover a key of
+  `to`.
+- `OneToMany`: each `to` row matches at most one `from` row. The planner
+  joins from `to` to `from`, never the other way, and `from_columns` must
+  cover a key of `from`. `to` is the many side and needs no key.
+- `OneToOne`: both. The planner joins each way, and each side's columns
+  must cover a key of its dataset. A side that does not is reported by
+  `validate`, and only that direction is lost.
+
+A relationship `customers` to `visits` on `customer_id`, declared
+`OneToMany`, joins like one from `visits` to `customers`: a question for
+visits by customer region reads `visits` as the root with a `LEFT JOIN` to
+`customers`. `customers` never joins `visits` as a step. A metric of
+`customers` by a field of `visits` is answered as before, over a spine
+([A metric of the one side by the many side](decisions/one-side-by-many-side.md)).
+Of two datasets joined by `OneToOne`, a question with a metric starts from
+the metric's dataset; a question of dimensions of both and no metric is
+refused as ambiguous.
 
 The planner trusts the declared key; ClickHouse does not enforce
 uniqueness. In a multi-tenant schema an id is often unique only within a

@@ -434,15 +434,37 @@ def test_nulls_in_within_group_change_nothing(ossie):
 
 # --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------
 
+STAR = "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows"
 VENDOR_SYNTAX = {
     "x::int": "'::' casts",
     "ARRAY[1, 2]": "'[...]' arrays",
     "x[1]": "'[...]' arrays and subscripts",
     "{'a': 1}": "'{...}' literals",
     "x LIKE 'a!%' ESCAPE '!'": "LIKE ... ESCAPE",
-    "*": "'*' is only valid as the argument of a function call",
-    "t.*": "'*' is only valid as the argument of a function call",
+    "*": STAR,
+    "t.*": STAR,
+    "COUNT(t.*)": STAR,
+    "COUNT(source.*)": STAR,
+    "COUNT(DISTINCT *)": STAR,
+    "myfn(*)": STAR,
+    "SUM(*)": STAR,
 }
+# Each refusal says what to write instead.
+WAY_OUT = {
+    "x::int": "CAST(x AS type)",
+    "ARRAY[1, 2]": "arrayElement(x, i)",
+    "x[1]": "arrayElement(x, i)",
+    "{'a': 1}": "CLICKHOUSE text",
+    "x LIKE 'a!%' ESCAPE '!'": "CLICKHOUSE text",
+    "*": "COUNT(*)",
+    "COUNT(DISTINCT *)": "COUNT(*)",
+}
+
+
+@pytest.mark.parametrize("text", WAY_OUT)
+def test_a_refusal_of_vendor_syntax_says_what_to_write_instead(text):
+    with pytest.raises(ValueError, match=re.escape(WAY_OUT[text])):
+        parse(text)
 
 
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
@@ -451,6 +473,13 @@ def test_ossie_sql_refuses_vendor_syntax(text):
         parse(text)
     with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):
         parse(text, question=True)
+
+
+def test_a_reserved_call_is_refused_for_the_call_not_for_its_star():
+    with pytest.raises(ValueError, match="METRIC"):
+        parse("METRIC(*)")
+    with pytest.raises(ValueError, match="AGG"):
+        parse("AGG(*)")
 
 
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
@@ -464,14 +493,15 @@ def test_a_clickhouse_text_keeps_its_syntax(text):
     "text",
     [
         "COUNT(*)",
-        "COUNT(source.*)",
+        "COUNT(*) FILTER (WHERE a > 1)",
+        "COUNT(*) OVER (PARTITION BY a)",
+        "COUNT(*) OVER ()",
         "a * b",
         "'a::b'",
         "'[a]'",
         '"a[b]"',
         "x -- a::b",
         "ARRAY_SIZE(ARRAY(1, 2))",
-        "COUNT(*) FILTER (WHERE a > 1)",
     ],
 )
 def test_ossie_sql_keeps_what_the_grammar_has(text):

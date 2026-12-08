@@ -124,8 +124,11 @@ Planning (`planner.py`; each rule and refusal has a file in
 - Deterministic: one `SELECT` per question, datasets from `source`, joins
   from `relationships`. Keys and relationship columns name fields, never
   source columns.
-- `LEFT JOIN` from one root along the one path to each dataset, only along
-  relationships whose `to_columns` cover a key of the target.
+- `LEFT JOIN` from one root along the one path of steps to each dataset. A
+  step crosses a relationship in the direction its `cardinality` gives
+  (`model.steps`, built once; the planner never reads a relationship's own
+  `from` and `to`) and joins only when the columns on the side where it
+  ends cover a key of that dataset.
 - ClickHouse does not enforce key uniqueness, so a joined subtree is read
   as a derived table of the distinct values the question asks of it,
   unless every aggregate is repeat-safe or the subtree is dictionaries

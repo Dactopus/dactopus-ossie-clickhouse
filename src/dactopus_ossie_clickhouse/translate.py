@@ -577,19 +577,36 @@ def _shape_problem(node: exp.Expression) -> str | None:
 # Cast of CAST(x AS INT), which is valid, so `::`, and with it `[` and `{`, are found in
 # the tokens, where a string, a quoted name or a comment holding one is not.
 _CLICKHOUSE_TEXT = "put the expression in a CLICKHOUSE text, which is ClickHouse's own"
-_VENDOR_TOKENS = {
-    TokenType.DCOLON: "'::' casts are not part of Ossie SQL; write CAST(x AS type)",
-    TokenType.L_BRACKET: (
-        "'[...]' arrays and subscripts are not part of Ossie SQL; write arrayElement(x, i) "
-        f"(the index starts at 1), or {_CLICKHOUSE_TEXT}"
-    ),
-    TokenType.L_BRACE: f"'{{...}}' literals are not part of Ossie SQL; {_CLICKHOUSE_TEXT}",
+# Each message names a form that is accepted where it says to put it (test_translate.py
+# runs them): a CLICKHOUSE text is offered only for a form clickhouse_problem accepts.
+# `{...}` is not one (the server refuses `{'a': 1}` too), and `x[i]` is not (ClickHouse's
+# index counts from 1, so clickhouse_problem asks for arrayElement there).
+_CAST = "'::' casts are not part of Ossie SQL; write CAST(x AS type)"
+_BRACE = "'{...}' literals are not part of Ossie SQL; write map(key, value) for a map"
+_LITERAL = "'[...]' array literals are not part of Ossie SQL; write array(1, 2)"
+# `x[i]` was read from 0 in Ossie SQL and sent as x[i + 1]
+# (docs/decisions/clickhouse-dialect.md), so arrayElement(x, i), which counts from 1,
+# would return the element before the one x[i] did.
+_SUBSCRIPT = (
+    "'x[i]' subscripts are not part of Ossie SQL; write arrayElement(x, i + 1) for an array x "
+    "(x[i] counted from 0 here, arrayElement counts from 1)"
+)
+# The tokens a subscript follows: the end of an expression. Any other token before `[`
+# (an operator, `(`, `,`, IN, ARRAY) starts an array literal.
+_ENDS_EXPRESSION = {
+    TokenType.VAR,
+    TokenType.IDENTIFIER,
+    TokenType.STRING,
+    TokenType.NUMBER,
+    TokenType.R_PAREN,
+    TokenType.R_BRACKET,
+    TokenType.R_BRACE,
 }
 # The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
 # "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
 _STAR = (
-    "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows; write COUNT(*), "
-    f"or name the columns, or {_CLICKHOUSE_TEXT}"
+    "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows; "
+    "write COUNT(*), or name the columns"
 )
 
 
@@ -601,9 +618,15 @@ def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
         tokens = OssieSQL().tokenize(expression)
     except sqlglot.errors.SqlglotError:
         tokens = []
-    for token in tokens:
-        if token.token_type in _VENDOR_TOKENS:
-            return _VENDOR_TOKENS[token.token_type]
+    for i, token in enumerate(tokens):
+        if token.token_type == TokenType.DCOLON:
+            return _CAST
+        if token.token_type == TokenType.L_BRACE:
+            return _BRACE
+        if token.token_type == TokenType.L_BRACKET:
+            if i and tokens[i - 1].token_type in _ENDS_EXPRESSION:
+                return _SUBSCRIPT
+            return f"{_LITERAL}, or {_CLICKHOUSE_TEXT}"
     if tree.find(exp.Escape):
         return f"LIKE ... ESCAPE is not part of Ossie SQL; {_CLICKHOUSE_TEXT}"
     for star in tree.find_all(exp.Star):
@@ -611,7 +634,7 @@ def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
         # are refused for the call, not for the star.
         counts = isinstance(star.parent, exp.Count) and star.arg_key == "this"
         if not counts and not (agg_call(star.parent) or metric_call(star.parent)):
-            return _STAR
+            return f"{_STAR}, or {_CLICKHOUSE_TEXT}"
     return None
 
 

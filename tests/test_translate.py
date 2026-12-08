@@ -8,6 +8,7 @@ from dactopus_ossie_clickhouse.translate import (
     _SIGNATURES,
     ClickHouseText,
     _OssieParser,
+    clickhouse_problem,
     convert_format,
     parse,
     passthrough_functions,
@@ -435,10 +436,19 @@ def test_nulls_in_within_group_change_nothing(ossie):
 # --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------
 
 STAR = "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows"
+LITERAL = "'[...]' array literals"
+SUBSCRIPT = "'x[i]' subscripts"
 VENDOR_SYNTAX = {
     "x::int": "'::' casts",
-    "ARRAY[1, 2]": "'[...]' arrays",
-    "x[1]": "'[...]' arrays and subscripts",
+    "ARRAY[1, 2]": LITERAL,
+    "[1, 2]": LITERAL,
+    "x IN [1, 2]": LITERAL,
+    "COALESCE(x, [1])": LITERAL,
+    "x[1]": SUBSCRIPT,
+    "a.b[i]": SUBSCRIPT,
+    "f(x)[1]": SUBSCRIPT,
+    '"x y"[1]': SUBSCRIPT,
+    "x[1][2]": SUBSCRIPT,
     "{'a': 1}": "'{...}' literals",
     "x LIKE 'a!%' ESCAPE '!'": "LIKE ... ESCAPE",
     "*": STAR,
@@ -449,22 +459,69 @@ VENDOR_SYNTAX = {
     "myfn(*)": STAR,
     "SUM(*)": STAR,
 }
-# Each refusal says what to write instead.
+# What each refusal says to write instead: in Ossie SQL, and in a CLICKHOUSE text. A message
+# offers a CLICKHOUSE text only where clickhouse_problem accepts the form, and not in a
+# question, which has none.
 WAY_OUT = {
-    "x::int": "CAST(x AS type)",
-    "ARRAY[1, 2]": "arrayElement(x, i)",
-    "x[1]": "arrayElement(x, i)",
-    "{'a': 1}": "CLICKHOUSE text",
-    "x LIKE 'a!%' ESCAPE '!'": "CLICKHOUSE text",
-    "*": "COUNT(*)",
-    "COUNT(DISTINCT *)": "COUNT(*)",
+    "x::int": ("CAST(x AS type)", None),
+    "ARRAY[1, 2]": ("array(1, 2)", "[1, 2]"),
+    "[1, 2]": ("array(1, 2)", "[1, 2]"),
+    "x IN [1, 2]": ("array(1, 2)", "[1, 2]"),
+    "x[1]": ("arrayElement(x, i + 1)", None),
+    "a.b[i]": ("arrayElement(x, i + 1)", None),
+    "{'a': 1}": ("map(key, value)", None),
+    "x LIKE 'a!%' ESCAPE '!'": (None, "x LIKE 'a!%' ESCAPE '!'"),
+    "*": ("COUNT(*)", "*"),
+    "COUNT(DISTINCT *)": ("COUNT(*)", "*"),
 }
+CLICKHOUSE_TEXT = "CLICKHOUSE text"
 
 
 @pytest.mark.parametrize("text", WAY_OUT)
 def test_a_refusal_of_vendor_syntax_says_what_to_write_instead(text):
-    with pytest.raises(ValueError, match=re.escape(WAY_OUT[text])):
-        parse(text)
+    instead, _ = WAY_OUT[text]
+    for kwargs in ({}, {"field": True}, {"question": True}, {"named": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert instead is None or instead in str(e.value)
+
+
+@pytest.mark.parametrize("text", WAY_OUT)
+def test_a_refusal_offers_a_clickhouse_text_only_where_one_accepts_the_form(text):
+    _, in_clickhouse_text = WAY_OUT[text]
+    for kwargs in ({}, {"field": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert (CLICKHOUSE_TEXT in str(e.value)) == (in_clickhouse_text is not None)
+    if in_clickhouse_text:
+        assert clickhouse_problem(in_clickhouse_text) is None, in_clickhouse_text
+
+
+ADVISED = {
+    # advice, parsed as Ossie SQL: what the server answers, where there is a table-free value
+    "CAST('1' AS INT)": 1,
+    "array(1, 2)": [1, 2],
+    "map('a', 1)": {"a": 1},
+    # x[i] counted from 0 here: [10, 20, 30][0] was 10, and this is the same element
+    "arrayElement(array(10, 20, 30), 0 + 1)": 10,
+    "arrayElement(array(10, 20, 30), 2 + 1)": 30,
+    "COUNT(*)": 1,
+}
+
+
+@pytest.mark.parametrize("text", ADVISED)
+def test_the_advised_text_is_ossie_sql_and_runs(clickhouse, text):
+    sql = to_clickhouse(text)
+    assert clickhouse.query(f"SELECT {sql} FROM (SELECT 1 AS x)").result_rows == [(ADVISED[text],)]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("[1, 2]", [1, 2]), ("'a%' LIKE 'a!%' ESCAPE '!'", 1), ("'ab' LIKE 'a!%' ESCAPE '!'", 0)],
+)
+def test_the_advised_clickhouse_text_runs_as_written(clickhouse, text, expected):
+    sql = to_clickhouse(parse(ClickHouseText(text)))
+    assert clickhouse.query(f"SELECT {sql}").result_rows == [(expected,)]
 
 
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)

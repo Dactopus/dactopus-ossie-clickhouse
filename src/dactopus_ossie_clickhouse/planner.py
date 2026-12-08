@@ -1507,11 +1507,13 @@ class Planner:
                         todo.append(target)
         return out
 
-    def _reachable(self, name: str) -> set[str]:
-        """Datasets ``name`` reaches by steps, itself included."""
+    def _reachable(self, name: str, extra: Sequence[Step] = ()) -> set[str]:
+        """Datasets ``name`` reaches by steps, itself included, and by ``extra`` steps
+        as well."""
         seen, todo = {name.upper()}, [name.upper()]
         while todo:
-            for step in self._outgoing(todo.pop()):
+            at = todo.pop()
+            for step in (*self._outgoing(at), *(s for s in extra if s.start.upper() == at)):
                 if step.end.upper() not in seen:
                     seen.add(step.end.upper())
                     todo.append(step.end.upper())
@@ -1522,35 +1524,39 @@ class Planner:
         used: set[str],
         homes: set[str] | frozenset[str] = frozenset(),
         reads: Sequence[set[str]] = (),
+        preferred: set[str] | frozenset[str] = frozenset(),
     ) -> OssieDataset:
         """The used dataset that reaches every other one by steps. Where several do and
         every pair of them is joined by OneToOne relationships alone, the rows a question
         aggregates decide: a metric's home dataset is the root (apache/ossie#653
-        section 5.4), and ``homes`` are the datasets its aggregates take arguments from
-        (a FILTER does not count, section 5.2), or with no aggregate the datasets of its
-        dimensions (the anchors, section 5.6). A question whose dimensions alone are of
-        more than one of them has several anchors, which the spec refuses as
-        ambiguous. So does one whose metrics have more than one home among
+        section 5.4). The homes of an aggregate are the datasets it takes arguments from,
+        or, when its arguments read none, those of its FILTER, which names the rows it
+        counts (docs/decisions/components.md); a FILTER on top of arguments does not
+        count (section 5.2). With no aggregate that reads a dataset, the homes are the
+        datasets of the dimensions (the anchors, section 5.6). A question whose
+        dimensions alone are of more than one of them has several anchors, which the spec
+        refuses as ambiguous. So does one whose aggregates have more than one home among
         them; _stitch answers those one home at a time. Candidates that reach each other
         otherwise (two ManyToOne relationships between a pair, a cycle) stay ambiguous,
-        as they were before ``cardinality`` was read. ``reads`` (the datasets each
-        aggregate reads, _read_sets) only make the refusal say which aggregate it is."""
+        as they were before ``cardinality`` was read.
+
+        ``homes`` are those of the whole question. ``preferred`` are those of its
+        metrics alone: where they pick one candidate and no aggregate reads two of them,
+        a HAVING over the other candidate's rows is refused by _check_rows, which says
+        which one, instead of tying the root. ``reads`` (the datasets each aggregate
+        reads, _read_sets) make the refusal say which aggregate reads two."""
         candidates = [self.dataset(n) for n in sorted(used) if used <= self._reachable(n)]
         if len(candidates) > 1 and self._same_rows(candidates):
-            chosen = [c for c in candidates if c.name in homes]
-            if len(chosen) == 1:
-                return chosen[0]
+            names = {c.name for c in candidates}
+            together = any(len(names & read) > 1 for read in reads)
+            for wanted in (homes,) if together else (preferred, homes):
+                chosen = [c for c in candidates if c.name in wanted]
+                if len(chosen) == 1:
+                    return chosen[0]
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
-            # A OneToOne step set aside for its problem (steps) may be the one missing.
-            wanted = {u.upper() for u in used}
-            reached = {r.upper() for u in used for r in self._reachable(u)}
-            missing = [
-                step.problem
-                for step in self._set_aside
-                if step.start.upper() in reached and step.end.upper() in wanted
-            ]
+            missing = [step.problem for step in self._needed_steps(used)]
             raise PlanError(
                 f"datasets {sorted(used)} are not joined through many-to-one relationships "
                 "from one root" + "".join(f"; {problem}" for problem in missing)
@@ -1571,6 +1577,23 @@ class Planner:
             f"ambiguous root dataset among {[c.name for c in candidates]}: each reaches the "
             f"others through OneToOne relationships, and {advice}"
         )
+
+    def _needed_steps(self, used: set[str]) -> list[Step]:
+        """The OneToOne steps set aside for their problem (steps) that a refused question
+        misses: with them walked, a used dataset would reach all of ``used``. A step is
+        named when it does that alone, or when the question stays refused without it.
+        Empty when walking them all would not help."""
+
+        def answers(extra: Sequence[Step]) -> bool:
+            return any(used <= self._reachable(u, extra) for u in used)
+
+        if not answers(self._set_aside):
+            return []
+        return [
+            step
+            for step in self._set_aside
+            if answers([step]) or not answers([s for s in self._set_aside if s is not step])
+        ]
 
     def _same_rows(self, candidates: list[OssieDataset]) -> bool:
         """Whether every one of ``candidates`` reaches the others by the steps of OneToOne
@@ -1896,6 +1919,7 @@ class Planner:
             if tree.find(exp.Window) and tree.find(exp.Column) and not tree.meta.get("unsure"):
                 windowed.append(m.name)
             selects.append(tree.as_(alias(m.name)))
+        selected = len(measured)  # the filters that follow are measured after the metrics
 
         rows: dict[str, exp.Expression] = {}  # row filter label -> rewritten tree
         having: list[exp.Expression] = []  # filters over aggregates or metric names
@@ -1973,9 +1997,14 @@ class Planner:
         # dimensions.
         reads = [read for _, tree in measured for read in self._read_sets(tree)]
         homes = set().union(*reads) or anchors
+        # The metrics' own homes first (_root): a HAVING that aggregates the other
+        # dataset's rows is then refused by _check_rows, naming it.
+        selected_homes = set().union(
+            *(read for _, tree in measured[:selected] for read in self._read_sets(tree))
+        )
         if used:
             try:
-                root = self._root(used, homes, reads)
+                root = self._root(used, homes, reads, selected_homes)
                 one_to_one = self._one_to_one(root.name)
                 for label, inputs in checked:
                     _check_rows(label, inputs, root.name, touched, one_to_one)

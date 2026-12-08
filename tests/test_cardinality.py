@@ -53,6 +53,8 @@ COLUMNS = {
     ),
     "profiles": ("customer_id String, tier String", "customer_id VARCHAR, tier VARCHAR"),
 }
+# The same, but profiles holds C3 twice (silver and gold): ClickHouse does not enforce the key.
+TWICE_ROWS = {**ROWS, "profiles": ROWS["profiles"] + ", ('C3', 'gold')"}
 
 
 def data() -> dict:
@@ -107,15 +109,27 @@ def ex(clickhouse, model):
     clickhouse.command(f"DROP DATABASE {DATABASE}")
 
 
-@pytest.fixture(scope="module")
-def duck():
-    """Its own DuckDB connection: the shared one has other tables named alike."""
+def duckdb_of(rows: dict):
+    """A DuckDB connection of its own: the shared one has other tables named alike."""
     import duckdb
 
     con = duckdb.connect()
     for table, (_, columns) in COLUMNS.items():
         con.execute(f"CREATE TABLE {table} ({columns})")
-        con.execute(f"INSERT INTO {table} VALUES {ROWS[table]}")
+        con.execute(f"INSERT INTO {table} VALUES {rows[table]}")
+    return con
+
+
+@pytest.fixture(scope="module")
+def duck():
+    con = duckdb_of(ROWS)
+    yield con
+    con.close()
+
+
+@pytest.fixture(scope="module")
+def duck_twice():
+    con = duckdb_of(TWICE_ROWS)
     yield con
     con.close()
 
@@ -453,8 +467,7 @@ TWICE_DATABASE = "ossie_cardinality_twice"
 
 @pytest.fixture(scope="module")
 def twice(clickhouse, tmp_path_factory):
-    """The data above, but profiles holds C3 twice (silver and gold): ClickHouse does not
-    enforce the key. Executors of the model with customers_to_profiles OneToOne and
+    """TWICE_ROWS: executors of the model with customers_to_profiles OneToOne and
     ManyToOne, both on these rows."""
     clickhouse.command(f"CREATE DATABASE IF NOT EXISTS {TWICE_DATABASE}")
     for table, (columns, _) in COLUMNS.items():
@@ -462,8 +475,7 @@ def twice(clickhouse, tmp_path_factory):
         clickhouse.command(
             f"CREATE TABLE {TWICE_DATABASE}.{table} ({columns}) ENGINE = MergeTree ORDER BY tuple()"
         )
-        rows = ROWS[table] + (", ('C3', 'gold')" if table == "profiles" else "")
-        clickhouse.command(f"INSERT INTO {TWICE_DATABASE}.{table} VALUES {rows}")
+        clickhouse.command(f"INSERT INTO {TWICE_DATABASE}.{table} VALUES {TWICE_ROWS[table]}")
     out = []
     for many in (False, True):
         tmp = tmp_path_factory.mktemp("twice")
@@ -473,6 +485,7 @@ def twice(clickhouse, tmp_path_factory):
         document["metrics"] = [
             {"name": "gold_n", "expression": {"sql": GOLD_N}},
             {"name": "cust_n", "expression": {"sql": CUST_N}},
+            {"name": "gold_rows", "expression": {"sql": GOLD_ROWS}},
         ]
         if many:
             relationship(document, "customers_to_profiles").pop("cardinality")
@@ -513,6 +526,50 @@ def test_count_star_filtered_by_a_dataset_counts_that_datasets_rows(ex, duck, tm
     got = other.execute(Query(("east_rows",), ("profiles.tier",))).rows
     assert sorted(got, key=_key) == sorted(duck.sql(EAST_ROWS_BY_TIER).fetchall(), key=_key)
     assert sorted(got, key=_key) == [("gold", 1), ("silver", 0), (None, 1)]
+
+
+GOLD_ROWS_BY_REGION = """SELECT c.region, COUNT(*) FILTER (WHERE p.tier = 'gold') FROM profiles p
+    LEFT JOIN customers c ON p.customer_id = c.customer_id GROUP BY c.region"""
+# Both metrics by region: two branches, merged. The orphan profile's NULL region is a group
+# the customers' branch counts 0 in.
+GOLD_ROWS_AND_CUST_N_BY_REGION = f"""SELECT COALESCE(a.region, b.region), COALESCE(b.n, 0),
+    COALESCE(a.n, 0) FROM ({GOLD_ROWS_BY_REGION}) b(region, n) FULL OUTER JOIN
+    (SELECT region, COUNT(*) FROM customers GROUP BY region) a(region, n)
+    ON a.region IS NOT DISTINCT FROM b.region"""
+
+
+def test_count_star_filtered_by_profiles_counts_profiles_by_customer_region(ex, duck, tmp_path):
+    """gold_rows counts the profiles that are gold, so the profiles are the rows and the
+    customers are joined after them: the orphan profile C9 is a NULL region."""
+    other = Executor(ex.client, with_counts(tmp_path, extra=[("gold_rows", GOLD_ROWS)]))
+    for metrics, gold in [
+        (("gold_rows",), GOLD_ROWS_BY_REGION),
+        (("gold_rows", "cust_n"), GOLD_ROWS_AND_CUST_N_BY_REGION),
+    ]:
+        result = other.execute(Query(metrics, ("customers.region",)))
+        assert sorted(result.rows, key=_key) == sorted(duck.sql(gold).fetchall(), key=_key)
+    plain = other.execute(Query(("gold_rows",), ("customers.region",)))
+    assert sorted(plain.rows, key=_key) == [("EAST", 1), ("NORTH", 1), ("WEST", 0), (None, 0)]
+    assert "FROM ossie_cardinality.profiles AS profiles LEFT JOIN" in plain.sql
+
+
+@pytest.mark.parametrize(
+    ("metrics", "gold", "west"),
+    [
+        (("gold_rows",), GOLD_ROWS_BY_REGION, ("WEST", 1)),
+        (("gold_rows", "cust_n"), GOLD_ROWS_AND_CUST_N_BY_REGION, ("WEST", 1, 1)),
+    ],
+    ids=["gold-rows", "gold-rows-cust-n"],
+)
+def test_count_star_filtered_by_profiles_counts_a_key_stored_twice_as_the_rows_it_has(
+    twice, duck_twice, metrics, gold, west
+):
+    """C3 has two profiles, silver and gold: WEST has one gold profile, where the data of
+    one profile each has none, and its one customer counts once."""
+    one_to_one, _ = twice
+    rows = one_to_one.execute(Query(metrics, ("customers.region",))).rows
+    assert sorted(rows, key=_key) == sorted(duck_twice.sql(gold).fetchall(), key=_key)
+    assert west in rows
 
 
 def test_a22_a_region_without_visits_is_not_a_group(ex):
@@ -809,6 +866,77 @@ def test_a_failing_one_to_one_side_still_answers_the_other_direction(tmp_path):
     assert "customers_to_profiles" not in str(e.value)
 
 
+def keyless_profiles(tmp_path, *, stores: bool = False, tiers: bool = False):
+    """The fixture with no key on profiles, so customers -> profiles is set aside;
+    ``stores`` adds a dataset no relationship reaches, ``tiers`` one that profiles
+    reaches (ManyToOne)."""
+    document = data()
+    del next(d for d in document["datasets"] if d["name"] == "profiles")["primary_key"]
+
+    def dataset(name, key, column):
+        return {
+            "name": name,
+            "source": f"ossie_cardinality.{name}",
+            "primary_key": [key],
+            "fields": [{"name": f, "expression": {"sql": f}} for f in (key, column)],
+        }
+
+    if stores:
+        document["datasets"].append(dataset("stores", "store_id", "city"))
+    if tiers:
+        document["datasets"].append(dataset("tiers", "tier_id", "label"))
+        document["relationships"].append(
+            {
+                "name": "profiles_to_tiers",
+                "from": "profiles",
+                "to": "tiers",
+                "from_columns": ["tier"],
+                "to_columns": ["tier_id"],
+            }
+        )
+    return build(tmp_path, document)
+
+
+SET_ASIDE = (
+    "cannot prove relationship 'customers_to_profiles' can be joined from 'customers' to "
+    "'profiles': 'profiles' declares no primary_key or unique_keys; declare the key its "
+    "to_columns cover"
+)
+
+
+@pytest.mark.parametrize(
+    ("query", "datasets"),
+    [
+        (Query(("profiles.profile_count",), ("stores.store_id",)), ["profiles", "stores"]),
+        (
+            Query(("orders.total_revenue",), ("profiles.tier", "visits.visit_id")),
+            ["orders", "profiles", "visits"],
+        ),
+    ],
+    ids=["unrelated-dataset", "no-dataset-reaches-all"],
+)
+def test_a_step_set_aside_is_named_only_when_walking_it_would_answer(tmp_path, query, datasets):
+    """Declaring the key of profiles would not join stores, or make one of orders,
+    profiles and visits reach the others."""
+    with pytest.raises(PlanError) as e:
+        Planner(keyless_profiles(tmp_path, stores=True)).sql(query)
+    assert str(e.value) == (
+        f"datasets {datasets} are not joined through many-to-one relationships from one root"
+    )
+
+
+def test_a_step_set_aside_is_named_when_walking_it_would_reach_the_dataset(tmp_path):
+    """orders reaches tiers through customers -> profiles -> tiers, a step short."""
+    with pytest.raises(PlanError) as e:
+        Planner(keyless_profiles(tmp_path, tiers=True)).sql(
+            Query(("orders.total_revenue",), ("tiers.label",))
+        )
+    assert str(e.value) == (
+        "datasets ['orders', 'tiers'] are not joined through many-to-one relationships "
+        f"from one root; {SET_ASIDE}"
+    )
+
+
 def test_the_steps_a_planner_walks_and_sets_aside_are_built_once(tmp_path):
     doc = pair(tmp_path, "OneToOne", b_key=("ref",))
     walked, set_aside = split_steps(doc)
@@ -837,6 +965,57 @@ def test_an_aggregate_that_reads_both_datasets_of_a_one_to_one_pair_says_so(tmp_
         "so nothing says whose rows it aggregates; use a metric of one of the datasets, or "
         "split the aggregate into one that reads each"
     )
+
+
+GOLD_ROWS = "COUNT(*) FILTER (WHERE profiles.tier = 'gold')"
+HAVING_GOLD_ROWS = f"{GOLD_ROWS} > 0"
+HAVING_PROFILES = "COUNT(profiles.customer_id) > 1"
+HAVING_CUSTOMERS = "COUNT(customers.customer_id) > 0"
+
+
+@pytest.mark.parametrize(
+    ("metric", "filter_", "text"),
+    [
+        (
+            "cust_n",
+            HAVING_GOLD_ROWS,
+            "filter \"COUNT(*) FILTER (WHERE profiles.tier = 'gold') > 0\" aggregates profiles "
+            "rows, but this question is answered over customers rows (because of dimension "
+            "'customers.region', metric 'cust_n'): it would see only profiles rows that "
+            "customers references. Filter or group a profiles metric only by fields of "
+            "profiles or of datasets profiles joins to",
+        ),
+        (
+            "cust_n",
+            HAVING_PROFILES,
+            "filter 'COUNT(profiles.customer_id) > 1' aggregates profiles rows, but this "
+            "question is answered over customers rows (because of dimension "
+            "'customers.region', metric 'cust_n'): it would see only profiles rows that "
+            "customers references. Filter or group a profiles metric only by fields of "
+            "profiles or of datasets profiles joins to",
+        ),
+        (
+            "gold_rows",
+            HAVING_CUSTOMERS,
+            "filter 'COUNT(customers.customer_id) > 0' aggregates customers rows, but this "
+            "question is answered over profiles rows (because of metric 'gold_rows'): it "
+            "would see only customers rows that profiles references. Filter or group a "
+            "customers metric only by fields of customers or of datasets customers joins to",
+        ),
+    ],
+    ids=["filter-on-profiles-rows", "profiles-argument", "metric-of-profiles-rows"],
+)
+def test_a_having_over_the_other_side_of_a_one_to_one_pair_is_refused_as_over_many_to_one(
+    tmp_path, metric, filter_, text
+):
+    """The metric picks the rows (customers for cust_n, profiles for gold_rows), and the
+    HAVING that aggregates the other dataset's rows gets the refusal the ManyToOne
+    model gives it, not advice to ask for a metric: the question has one."""
+    planner = Planner(with_counts(tmp_path, extra=[("gold_rows", GOLD_ROWS)]))
+    query = Query((metric,), ("customers.region",), (filter_,))
+    with pytest.raises(PlanError) as e:
+        planner.sql(query)
+    assert str(e.value) == text
 
 
 # --- what an agent sees -----------------------------------------------------------------

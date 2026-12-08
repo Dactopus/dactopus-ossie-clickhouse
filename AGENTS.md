@@ -48,8 +48,10 @@ Layers and boundaries:
 - The planner never talks to the database. It takes an optional `Catalog`
   the executor built.
 - The MCP server (`mcp_server.py`, the `[mcp]` extra) is a thin adapter:
-  each tool is one library call, errors go back as results with an
-  `error` field, never as exceptions, and `client_factory` is the only
+  each tool is one library call, every error of a library call goes back
+  as a result with an `error` field, never as an exception, and a call the
+  SDK or the adapter refuses for its arguments (an unknown key, a wrong
+  type) comes back as the SDK's tool error. `client_factory` is the only
   place that decides which ClickHouse connection a caller gets. The core
   library must import without the MCP SDK.
 

@@ -74,7 +74,8 @@ release history is in
 
 - [Many-to-one inferred from keys](decisions/many-to-one.md): a
   relationship is joined only when its `to_columns` cover a key of the
-  target, since the spec has no cardinality attribute.
+  target; the spec's optional `cardinality` is not read yet, and a refusal
+  names it.
 - [A key stored twice on the one side](decisions/key-stored-twice.md):
   ClickHouse does not enforce keys, so a joined subtree is read as
   distinct values where a repeat would change an aggregate; always on, at

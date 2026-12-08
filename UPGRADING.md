@@ -27,27 +27,39 @@ upgrade.
 - Rename the `dialects` key of an expression to `nonportable_dialects` in
   a model, as Ossie 0.3.0 does
   ([apache/ossie#817](https://github.com/apache/ossie/pull/817)): a model
-  with the old key does not load, and the message names each expression
-  and the new key.
-- Write `CAST(x AS type)` for `x::type` and `arrayElement(x, i)` for
-  `x[i]` (the index counts from 1), put `ARRAY[...]` and
-  `x LIKE ... ESCAPE ...` in a `CLICKHOUSE` text of the expression, and
-  drop `{...}`, a bare `*` and `t.*`: Ossie SQL no longer reads them,
-  because the spec's grammar has none of them
-  ([apache/ossie#841](https://github.com/apache/ossie/pull/841)). A field
-  or metric that writes one is hidden, with every metric and question
-  over it, and `validate` names it; a question that writes one is
-  refused. A `CLICKHOUSE` text is not affected. `COUNT(*)` stays.
+  with the old key does not load, and the message names the expression by
+  its position, such as `datasets.0.fields.0.expression.dialects`, and the
+  new key.
+- Write `CAST(x AS type)` for `x::type`, `arrayElement(x, i)` for `x[i]`
+  (the index counts from 1), name the columns where a `*` stands outside
+  `COUNT(*)` (`COUNT(DISTINCT *)`, `COUNT(t.*)`, `myfn(*)`), and put
+  `ARRAY[...]`, `{...}` and `x LIKE ... ESCAPE ...` in a `CLICKHOUSE`
+  text of the expression: Ossie SQL no longer reads them, because the
+  spec's grammar has none of them
+  ([apache/ossie#841](https://github.com/apache/ossie/pull/841)). Remove
+  the expression's `sql` when you add the `CLICKHOUSE` text: `sql` is
+  read first, and the `CLICKHOUSE` text only without it. A field or
+  metric that writes one is hidden, with every metric and question over
+  it, and `validate` names it; a question that writes one is refused. A
+  `CLICKHOUSE` text is not affected. `COUNT(*)`, with `FILTER` or `OVER`,
+  stays.
 - Pass a tool of the MCP server only the arguments it takes: a call with
   another key (`filter` for `filters`, `dimension`, `order`) was answered
   as if the key were absent, and is now refused with an error that names
   the key and lists the arguments the tool takes.
-- Rename one of two metrics that a question names alike: a dot in a
-  dataset's or metric's name let dataset `a`'s metric `b.c` and dataset
-  `a.b`'s metric `c` both be `a.b.c` (or the model's metric `a.b` and
-  dataset `a`'s metric `b` both be `a.b`), and the later one silently
-  replaced the other. Such a model no longer loads, and the message names both
-  metrics.
+- Rename one of two metrics that a question names alike, or a model's
+  metric named like a dataset's field: a dot in a dataset's or metric's
+  name let dataset `a`'s metric `b.c` and dataset `a.b`'s metric `c` both
+  be `a.b.c`, and the later one silently replaced the other; the model's
+  metric `a.b` and dataset `a`'s field `b` are both `a.b`, and a filter or
+  an `order_by` on `a.b` read the field. Such a model no longer loads, and
+  the message names both.
+- Fix a model that Ossie 0.3's stricter schema refuses, if it loaded
+  before: a key that names a field twice (`primary_key: [id, id]`, and
+  `[id, ID]`, since names compare without case) and a
+  `nonportable_extensions` `data` value that JSON cannot represent, such
+  as a YAML date (`since: 2026-01-01`; quote it). The message says where
+  the key or the value is.
 
 ## 0.19.0
 

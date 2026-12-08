@@ -168,7 +168,8 @@ class Query:
 def order_item(item: str) -> tuple[str, bool]:
     """An order_by item as (name, descending). The direction is the last word when it
     is asc or desc, in any case; the rest is the name, which may hold spaces
-    ("Order Lines.total desc"). Without such a last word the item is the name."""
+    ("Order Lines.total desc"). Without such a last word the item is the name.
+    ``Planner._order`` reads an item that is a selected name as a whole before this."""
     text = item.strip()
     head, _, last = text.rpartition(" ")
     if head and last.lower() in ("asc", "desc"):
@@ -2955,8 +2956,13 @@ class Planner:
         aliases = {e.alias.upper(): e.alias for e in selects}
         for ref in q.dimensions:  # allow the dataset.field spelling too
             aliases[ref.upper()] = self.field_ref(ref)[1].name
+        # An item that is a selected name as a whole is that name, ascending, even when it
+        # ends in "asc" or "desc"; otherwise the last word is the direction.
         items = (
-            [order_item(item) for item in q.order_by]
+            [
+                (item.strip(), False) if item.strip().upper() in aliases else order_item(item)
+                for item in q.order_by
+            ]
             if q.order_by
             else ([(q.metrics[0], True)] if q.metrics and q.dimensions else [])
         )

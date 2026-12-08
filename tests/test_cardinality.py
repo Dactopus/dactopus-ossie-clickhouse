@@ -19,7 +19,7 @@ from dactopus_ossie_clickhouse.access import Hidden, restrict
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.mcp_server import describe, summary
-from dactopus_ossie_clickhouse.model import join_problem, join_problems, relationship_steps, steps
+from dactopus_ossie_clickhouse.model import join_problems, relationship_steps, steps
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query
 
 FIXTURE = Path(__file__).parent / "fixtures" / "cardinality.yaml"
@@ -197,13 +197,14 @@ def test_a_step_keeps_the_columns_of_the_side_it_starts_and_ends_at(tmp_path):
     assert doc.relationships[0].from_columns == ["id"]  # the model is never rewritten
 
 
-def test_a_self_relationship_gives_no_step_and_is_still_checked(tmp_path):
+def test_a_self_relationship_gives_no_step_and_no_problem(tmp_path):
+    """No question can cross it (section 4: it takes no part in paths), so validate has
+    nothing to report even where its columns cover no key."""
     document = pair_document("OneToMany")
     document["relationships"][0].update({"to": "a", "from_columns": ["ref"], "to_columns": ["id"]})
     doc = build(tmp_path, document)
     assert steps(doc) == []
-    (problem,) = join_problems(doc)
-    assert "from_columns ['ref'] do not cover a primary or unique key of 'a'" in problem
+    assert join_problems(doc) == []
 
 
 @pytest.mark.parametrize("cardinality", [None, "ManyToOne"])
@@ -280,11 +281,11 @@ def test_a_one_to_one_relationship_with_no_key_at_all_keeps_both_steps_and_says_
     assert all(s.problem for s in steps(doc))
 
 
-def test_join_problem_is_the_problem_of_one_step(tmp_path):
+def test_the_problem_of_a_step_is_the_one_join_problems_lists(tmp_path):
     doc = pair(tmp_path, "OneToOne", b_key=("ref",))
     both = relationship_steps(doc.relationships[0], {d.name.upper(): d for d in doc.datasets})
-    assert [join_problem(s) is None for s in both] == [False, True]
-    assert join_problem(both[0]) == join_problems(doc)[0]
+    assert [s.problem is None for s in both] == [False, True]
+    assert both[0].problem == join_problems(doc)[0]
 
 
 def test_a_declared_unique_key_is_a_key_on_either_side(tmp_path):
@@ -379,6 +380,12 @@ REGION_OF_PROFILES = """SELECT c.region, COUNT(*) FROM profiles p
     LEFT JOIN customers c ON p.customer_id = c.customer_id GROUP BY c.region"""
 TIER_OF_CUSTOMERS = """SELECT p.tier, COUNT(*) FROM customers c
     LEFT JOIN profiles p ON c.customer_id = p.customer_id GROUP BY p.tier"""
+GOLD_ALONE = """SELECT COUNT(c.customer_id) FILTER (WHERE p.tier = 'gold') FROM customers c
+    LEFT JOIN profiles p ON c.customer_id = p.customer_id"""
+GOLD_BY_REGION = """SELECT c.region, COUNT(c.customer_id) FILTER (WHERE p.tier = 'gold')
+    FROM customers c LEFT JOIN profiles p ON c.customer_id = p.customer_id GROUP BY c.region"""
+GOLD_BY_TIER = """SELECT p.tier, COUNT(c.customer_id) FILTER (WHERE p.tier = 'gold')
+    FROM customers c LEFT JOIN profiles p ON c.customer_id = p.customer_id GROUP BY p.tier"""
 CASES = [
     # a22: one branch from visits. EAST has no visits, so it is not a group.
     ("visits by region", Query(("visits.visit_count",), ("customers.region",)), REGION_OF_VISITS),
@@ -404,6 +411,16 @@ CASES = [
             FULL OUTER JOIN ({REGION_OF_PROFILES}) b(region, n)
             ON a.region IS NOT DISTINCT FROM b.region""",
     ),
+    # A FILTER on the other side of a OneToOne pair does not move the home: the customers
+    # stay the rows, and C2, who has no profile, is a customer the filter drops.
+    (
+        "customers filtered by their profile",
+        Query(
+            ("customers.customer_count FILTER (WHERE profiles.tier = 'gold') AS gold",),
+            ("customers.region",),
+        ),
+        GOLD_BY_REGION,
+    ),
 ]
 
 
@@ -411,6 +428,20 @@ CASES = [
 def test_steps_match_the_reference(ex, duck, name, query, gold):
     got = ex.execute(query).rows
     assert sorted(got, key=_key) == sorted(duck.sql(gold).fetchall(), key=_key)
+
+
+def test_a_model_metric_filtered_by_the_other_side_is_answered_from_its_own_rows(
+    ex, duck, tmp_path
+):
+    """gold_n counts customers; its FILTER reads profiles. Alone and by either side."""
+    other = Executor(ex.client, with_gold_n(tmp_path))
+    for query, gold in [
+        (Query(("gold_n",)), GOLD_ALONE),
+        (Query(("gold_n",), ("customers.region",)), GOLD_BY_REGION),
+        (Query(("gold_n",), ("profiles.tier",)), GOLD_BY_TIER),
+    ]:
+        got = other.execute(query).rows
+        assert sorted(got, key=_key) == sorted(duck.sql(gold).fetchall(), key=_key)
 
 
 def test_a22_a_region_without_visits_is_not_a_group(ex):
@@ -539,7 +570,82 @@ def test_a_question_across_a_one_to_one_pair_asks_for_a_metric_to_start_from(mod
     assert str(e.value) == (
         "ambiguous root dataset among ['customers', 'profiles']: each reaches the others "
         "through OneToOne relationships, and nothing says whose rows to start from; ask for "
-        "a metric of the dataset to start from"
+        "a metric of the dataset to start from, and of that one alone"
+    )
+
+
+GOLD_N = "COUNT(customers.customer_id) FILTER (WHERE profiles.tier = 'gold')"
+
+
+def with_gold_n(tmp_path):
+    document = data()
+    document["metrics"] = [{"name": "gold_n", "expression": {"sql": GOLD_N}}]
+    return build(tmp_path, document)
+
+
+ROOTS = [
+    # Section 5.6: the anchor is a dimension's dataset; a filter does not pick it.
+    ("customers", Query((), ("customers.region",), ("profiles.tier = 'gold'",))),
+    ("profiles", Query((), ("profiles.tier",), ("customers.region = 'WEST'",))),
+    # Section 5.2: the FILTER clause does not determine the home dataset.
+    (
+        "customers",
+        Query(
+            ("customers.customer_count FILTER (WHERE profiles.tier = 'gold') AS g",),
+            ("customers.region",),
+        ),
+    ),
+    ("customers", Query(("gold_n",))),
+    ("customers", Query(("gold_n",), ("customers.region",))),
+    ("customers", Query(("gold_n",), ("profiles.tier",))),
+]
+
+
+@pytest.mark.parametrize(
+    ("root", "query"),
+    ROOTS,
+    ids=["a", "b", "c", "d-alone", "d-by-customers", "d-by-profiles"],
+)
+def test_the_rows_of_a_one_to_one_pair_come_from_the_aggregate_or_the_dimension(
+    tmp_path, root, query
+):
+    """A metric's home is the dataset its aggregates take arguments from, never one its
+    FILTER reads; a question with no metric starts from its dimension's dataset."""
+    sql = Planner(with_gold_n(tmp_path)).sql(query)
+    assert sql.split(" FROM ", 1)[1].startswith(f"ossie_cardinality.{root} AS {root}")
+
+
+def test_dimensions_of_both_sides_of_a_one_to_one_pair_stay_ambiguous_with_a_filter(model):
+    with pytest.raises(PlanError, match="ambiguous root dataset among"):
+        Planner(model).sql(
+            Query((), ("customers.region", "profiles.tier"), ("customers.region = 'WEST'",))
+        )
+
+
+def test_an_ambiguous_path_names_the_start_of_a_step_that_runs_from_to_to_from(tmp_path):
+    """orders reaches customers by orders_to_customers, or by orders_to_profiles and
+    then customers_to_profiles from profiles to customers (section 4: even if one path
+    is shorter)."""
+    document = data()
+    document["relationships"].append(
+        {
+            "name": "orders_to_profiles",
+            "from": "orders",
+            "to": "profiles",
+            "from_columns": ["customer_id"],
+            "to_columns": ["customer_id"],
+            "cardinality": "ManyToOne",
+        }
+    )
+    with pytest.raises(PlanError) as e:
+        Planner(build(tmp_path, document)).sql(
+            Query(("orders.total_revenue",), ("customers.region",))
+        )
+    assert str(e.value) == (
+        "ambiguous join from 'orders' to 'customers': relationship paths "
+        "'orders_to_customers' and "
+        "'orders_to_profiles' -> 'customers_to_profiles' (from profiles); "
+        "this version cannot choose between them"
     )
 
 

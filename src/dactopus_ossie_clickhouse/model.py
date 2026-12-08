@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from dactopus_ossie_clickhouse._vendor.ossie import (
     OssieAIContextObject,
+    OssieCardinality,
     OssieDataset,
     OssieExpression,
     OssieMetric,
@@ -351,19 +352,29 @@ def covers_key(columns: list[str], ds: OssieDataset) -> bool:
 
 
 def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
-    """Why ``r`` cannot be joined as many-to-one, or None when it can."""
+    """Why ``r`` cannot be joined as many-to-one, or None when it can. A relationship
+    that declares another cardinality says so: this executor joins every relationship
+    from ``from`` to ``to`` as many-to-one and does not read ``cardinality`` yet
+    (docs/decisions/many-to-one.md)."""
     keys = declared_keys(target)
     if not keys:
-        return (
+        problem = (
             f"cannot prove relationship {r.name!r} is many-to-one: {target.name!r} declares "
             "no primary_key or unique_keys; declare the key its to_columns cover"
         )
-    if not covers_key(r.to_columns, target):
-        return (
+    elif not covers_key(r.to_columns, target):
+        problem = (
             f"relationship {r.name!r} is not many-to-one: to_columns "
             f"{r.to_columns} do not cover a primary or unique key of {target.name!r}"
         )
-    return None
+    else:
+        return None
+    if r.cardinality in (OssieCardinality.ONE_TO_MANY, OssieCardinality.ONE_TO_ONE):
+        problem += (
+            f"; the relationship declares cardinality {r.cardinality.value}, and this executor "
+            "joins a relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
+        )
+    return problem
 
 
 def join_problems(doc: OssieSemanticModel) -> list[str]:

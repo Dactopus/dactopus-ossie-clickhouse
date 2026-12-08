@@ -1,6 +1,7 @@
 """MCP server: a thin adapter over the library for AI agents.
 
 Four tools, no logic of their own: everything they do is a library call.
+A call with a key a tool does not take is refused by name, never answered.
 Errors come back as results with an ``error`` field so the planner's
 "did you mean" hints reach the agent verbatim.
 
@@ -174,9 +175,25 @@ def build_server(
             "MCP support needs the extra: pip install 'dactopus-ossie-clickhouse[mcp]'"
         ) from e
 
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    class StrictServer(MCPServer):
+        """The SDK (mcp 2.x) has no setting that refuses a key a tool does not declare:
+        it drops the key and calls the tool, so an agent that wrote `filter` for
+        `filters` got numbers with no filter and no error (Dactopus/upstream#124). The
+        published schema is each tool's own, unchanged; the check reads it."""
+
+        async def call_tool(self, name, arguments, context=None):
+            tool = next((t for t in await self.list_tools() if t.name == name), None)
+            if tool is not None:  # an unknown tool is the SDK's error
+                allowed = list(tool.input_schema.get("properties", {}))
+                if unknown := sorted(set(arguments or {}) - set(allowed)):
+                    raise ToolError(_unknown_arguments(name, unknown, allowed))
+            return await super().call_tool(name, arguments, context)
+
     executor = Executor(client_factory(), model, policy)
     m = executor.model  # trimmed to what the connected user may see
-    server = MCPServer(
+    server = StrictServer(
         "dactopus-ossie-clickhouse",
         version=version("dactopus-ossie-clickhouse"),
         instructions=instructions(m),
@@ -252,6 +269,21 @@ def build_server(
         }
 
     return server
+
+
+def _unknown_arguments(tool: str, unknown: list[str], allowed: list[str]) -> str:
+    """The error for a call with keys the tool does not take: names them, lists the
+    allowed ones, and for `filter` says what the agent meant."""
+    keys = ", ".join(repr(k) for k in unknown)
+    text = (
+        f"{tool} takes no argument {keys}"
+        if len(unknown) == 1
+        else f"{tool} takes no arguments {keys}"
+    )
+    text += f"; allowed: {', '.join(allowed) or 'none'}"
+    if "filter" in unknown and "filters" in allowed:
+        text += "; use filters, a list"
+    return text
 
 
 def _clickhouse_error(e: Exception) -> str:

@@ -38,6 +38,10 @@ upgrade.
   or metric that writes one is hidden, with every metric and question
   over it, and `validate` names it; a question that writes one is
   refused. A `CLICKHOUSE` text is not affected. `COUNT(*)` stays.
+- Pass a tool of the MCP server only the arguments it takes: a call with
+  another key (`filter` for `filters`, `dimension`, `order`) was answered
+  as if the key were absent, and is now refused with an error that names
+  the key and lists the arguments the tool takes.
 
 ## 0.19.0
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from dactopus_ossie_clickhouse import load_model
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.planner import (
     Catalog,
@@ -260,7 +260,7 @@ def test_a_group_that_cannot_reach_a_dimension_names_its_metrics():
         )
 
 
-def _with_server_aggregates() -> OssieDocument:
+def _with_server_aggregates() -> OssieSemanticModel:
     data = load_model(FIXTURE).model_dump(by_alias=True, exclude_none=True)
     for name, expression in (
         ("big_orders", "countIf(orders.amount > 60)"),
@@ -270,10 +270,12 @@ def _with_server_aggregates() -> OssieDocument:
         data["metrics"].append(
             {
                 "name": name,
-                "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": expression}]},
+                "expression": {
+                    "nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": expression}]
+                },
             }
         )
-    return OssieDocument.model_validate(data)
+    return OssieSemanticModel.model_validate(data)
 
 
 def test_an_aggregate_outside_the_spec_is_stitched_with_clickhouse_empty_value():
@@ -298,11 +300,11 @@ def test_clickhouse_empty_values_of_stitched_metrics(ex):
     assert rows[None][:3] == (0, None, 1)
 
 
-def _with_the_current_date() -> OssieDocument:
+def _with_the_current_date() -> OssieSemanticModel:
     data = load_model(FIXTURE).model_dump(by_alias=True, exclude_none=True)
-    expression = {"dialects": [{"dialect": "ANSI_SQL", "expression": "CURRENT_DATE"}]}
+    expression = {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": "CURRENT_DATE"}]}
     data["metrics"].append({"name": "today", "expression": expression})
-    return OssieDocument.model_validate(data)
+    return OssieSemanticModel.model_validate(data)
 
 
 def test_a_metric_that_reads_no_dataset_joins_a_group():

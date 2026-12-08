@@ -13,7 +13,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.model import SUPPORTED_VERSION
 from dactopus_ossie_clickhouse.translate import _ANONYMOUS, _ZONED, OssieSQL, parse
 
@@ -107,11 +107,54 @@ def test_sqlglot_parses_parametric_call_as_aliases():
 
 
 def test_ossie_schema_version():
-    version = OssieDocument.model_fields["version"].default
+    version = OssieSemanticModel.model_fields["version"].default
     assert version == SUPPORTED_VERSION, (
         f"apache-ossie declares schema version {version}: accept it in "
         "SUPPORTED_VERSION (model.py) and check what changed in the spec"
     )
+
+
+def test_ossie_calls_the_expression_dialects_key_nonportable_dialects():
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieExpression
+
+    fields = OssieExpression.model_fields
+    assert "nonportable_dialects" in fields and "dialects" not in fields, (
+        f"apache-ossie's expression keys are {sorted(fields)}: check expression_choice and "
+        "dialects_of in model.py, and the renamed-key message in _format"
+    )
+
+
+# What SQLGlot's default dialect parses that Ossie SQL's grammar has no rule for
+# (compliance/expressions/invalid.txt). The tree each has is what _vendor_syntax in
+# translate.py reads: the tokens for `::`, `[` and `{`, as `x::int` is the tree of
+# CAST(x AS INT), the Escape node, and the place of a Star.
+VENDOR_SYNTAX_TREES = [
+    ("x::int", exp.Cast, "CAST(x AS INT)"),
+    ("ARRAY[1, 2]", exp.Array, None),
+    ("{'a': 1}", exp.Struct, None),
+    ("x[1]", exp.Bracket, None),
+    ("x LIKE 'a!%' ESCAPE '!'", exp.Escape, None),
+    ("*", exp.Star, None),
+    ("t.*", exp.Column, None),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "node", "same_as"), VENDOR_SYNTAX_TREES, ids=[t[0] for t in VENDOR_SYNTAX_TREES]
+)
+def test_sqlglot_parses_vendor_syntax_ossie_sql_lacks(text, node, same_as):
+    tree = sqlglot.parse_one(text, read=OssieSQL)
+    assert isinstance(tree, node), (
+        f"SQLGlot {sqlglot.__version__} parses {text!r} as {type(tree).__name__}: "
+        "check _vendor_syntax in translate.py"
+    )
+    if same_as:
+        # The same tree as the valid CAST, so only the tokens tell them apart.
+        valid = sqlglot.parse_one(same_as, read=OssieSQL)
+        assert type(valid) is type(tree) and valid.sql() == tree.sql(), (
+            f"SQLGlot {sqlglot.__version__} no longer reads {text!r} as {same_as!r}: "
+            "_vendor_syntax in translate.py may read the tree instead of the tokens"
+        )
 
 
 # A window's ORDER BY without NULLS FIRST | LAST has the spec's default, NULL as the largest

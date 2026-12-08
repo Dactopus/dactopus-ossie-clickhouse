@@ -113,10 +113,11 @@ def test_backslash_in_a_column_name(tmp_path):
         'version: "0.3.0.dev0"\nname: esc\ndatasets:\n'
         "  - name: esc\n    source: db.esc\n    fields:\n"
         "      - name: v\n"
-        "        expression: {dialects: [{dialect: ANSI_SQL, expression: '\"a\\x41\"'}]}\n"
+        "        expression:\n"
+        "          nonportable_dialects: [{dialect: ANSI_SQL, expression: '\"a\\x41\"'}]\n"
         "metrics:\n"
         "  - name: total\n"
-        "    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(esc.v)}]}\n"
+        "    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(esc.v)}]}\n"
     )
     sql = Planner(load_model(p)).sql(Query(metrics=("total",), dimensions=("esc.v",)))
     assert sql.startswith('SELECT esc."a\\\\x41" AS v, SUM(esc."a\\\\x41") AS total FROM')
@@ -408,11 +409,11 @@ def _variant(mutate) -> Planner:
     """A planner over a copy of the fixture model changed by ``mutate(data)``."""
     import copy
 
-    from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 
     m = copy.deepcopy(MODEL.model_dump(by_alias=True))
     mutate(m)
-    return Planner(OssieDocument.model_validate(m))
+    return Planner(OssieSemanticModel.model_validate(m))
 
 
 def test_join_requires_unique_key_on_target():
@@ -682,7 +683,9 @@ def _with_metrics(**expressions: str) -> Planner:
             m["metrics"].append(
                 {
                     "name": name,
-                    "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": e}]},
+                    "expression": {
+                        "nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": e}]
+                    },
                 }
             )
 
@@ -860,7 +863,7 @@ def test_a_plain_dict_catalog_still_plans():
         # Repeat-sensitive, or a combinator that may not keep it: refused.
         ("countIf(store.s_number_employees > 10)", False),
         ("sumIf(store.s_number_employees, store.s_state = 'TN')", False),
-        ("uniqArray([store.s_store_sk])", False),
+        ("uniqArray(ARRAY(store.s_store_sk))", False),
         ("anyHeavy(store.s_state)", False),
         ("UNIQEXACT(store.s_store_sk)", False),
     ],
@@ -1011,7 +1014,10 @@ def test_one_to_one_through_a_path():
             "area_copy.s_number_employees) - SUM(area_copy.s_number_employees)"
         )
         m["metrics"].append(
-            {"name": "gap", "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": e}]}}
+            {
+                "name": "gap",
+                "expression": {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": e}]},
+            }
         )
 
     planner = _variant(mutate)
@@ -1178,7 +1184,7 @@ def test_an_aggregate_reading_no_column_counts_the_only_dataset():
     def mutate(m):
         m["datasets"] = [d for d in m["datasets"] if d["name"] == "store"]
         m["relationships"] = []
-        expression = {"dialects": [{"dialect": "ANSI_SQL", "expression": "COUNT(*)"}]}
+        expression = {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": "COUNT(*)"}]}
         m["metrics"] = [{"name": "stores", "expression": expression}]
 
     planner = _variant(mutate)
@@ -1201,7 +1207,9 @@ def _time_planner() -> Planner:
         ):  # fmt: skip
             m["metrics"].append({
                 "name": name,
-                "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": expression}]},
+                "expression": {
+                    "nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": expression}]
+                },
                 "datatype": datatype,
             })  # fmt: skip
 

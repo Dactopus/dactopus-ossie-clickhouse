@@ -85,7 +85,7 @@ def test_a_window_in_a_field_translates(tmp_path, text):
 )
 def test_every_dialect_is_checked(tmp_path, dialects):
     # The rule is about the SQL sent, which any dialect's text becomes.
-    fields, _ = untranslatable(build(tmp_path, ("f", {"dialects": dialects})))
+    fields, _ = untranslatable(build(tmp_path, ("f", {"nonportable_dialects": dialects})))
     assert list(fields) == ["orders.f"]
 
 

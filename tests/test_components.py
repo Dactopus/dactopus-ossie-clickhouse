@@ -61,7 +61,7 @@ NUL = {
 
 
 def expression(sql: str) -> dict:
-    return {"dialects": [{"dialect": "ANSI_SQL", "expression": sql}]}
+    return {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": sql}]}
 
 
 def model_data(database: str) -> dict:

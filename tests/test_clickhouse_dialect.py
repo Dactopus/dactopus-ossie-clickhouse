@@ -22,7 +22,7 @@ from tests.conftest import FakeClickHouse
 
 
 def ch(text: str) -> dict:
-    return {"dialects": [{"dialect": "CLICKHOUSE", "expression": text}]}
+    return {"nonportable_dialects": [{"dialect": "CLICKHOUSE", "expression": text}]}
 
 
 def sql(text: str) -> dict:
@@ -103,7 +103,7 @@ def with_field(tmp_path, expression: dict):
 
 def dialects(text: str | None = None, **kw) -> OssieExpression:
     entries = [OssieDialectExpression(dialect=k, expression=v) for k, v in kw.items()]
-    return OssieExpression(sql=text, dialects=entries or None)
+    return OssieExpression(sql=text, nonportable_dialects=entries or None)
 
 
 def test_clickhouse_comes_after_sql_and_the_portable_dialects():

@@ -34,7 +34,9 @@ DB = "ossie_dedup"
 def f(name: str, expression: str | None = None) -> dict:
     return {
         "name": name,
-        "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": expression or name}]},
+        "expression": {
+            "nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": expression or name}]
+        },
     }
 
 

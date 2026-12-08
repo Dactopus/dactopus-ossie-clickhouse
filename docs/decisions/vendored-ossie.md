@@ -16,7 +16,7 @@ that it, and the runner that depends on it, can go to PyPI.
   next to it is imported (`tests/test_model.py` checks that). CI runs the script with
   `--check`, which fails on any other difference from upstream.
 - **What users see.** `load_model` returns
-  `dactopus_ossie_clickhouse._vendor.ossie.OssieDocument`, a class distinct
+  `dactopus_ossie_clickhouse._vendor.ossie.OssieSemanticModel`, a class distinct
   from an installed apache-ossie's. `Executor` refuses a document of that
   other class with a `TypeError`: `model.py` tells datasets from the model
   with `isinstance`, so it would drop a dataset's `dedup` override and

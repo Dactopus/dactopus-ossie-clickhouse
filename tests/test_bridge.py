@@ -24,7 +24,8 @@ from tests.test_semi_join import COLUMNS, ENGINES, FIXTURE, ROWS, UPDATE
 DATABASE = "ossie_bridge"
 TEXT = FIXTURE.read_text().replace("ossie_semi.", f"{DATABASE}.") + (
     "  - name: order_total\n"
-    '    expression: {dialects: [{dialect: ANSI_SQL, expression: "SUM(orders.total)"}]}\n'
+    "    expression:\n"
+    '      nonportable_dialects: [{dialect: ANSI_SQL, expression: "SUM(orders.total)"}]\n'
 )
 DATA = copy.deepcopy(ROWS)
 DATA["lines"] += ", (109, 10, 1000, 4)"
@@ -197,7 +198,7 @@ def test_a_metric_of_components_keeps_the_reachability_rule(tmp_path):
     path.write_text(
         TEXT
         + "  - name: total_per_customer\n"
-        + "    expression: {dialects: [{dialect: ANSI_SQL, expression: "
+        + "    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "
         + '"SUM(orders.total) / COUNT(customers.name)"}]}\n'
     )
     with pytest.raises(PlanError, match="does not reach"):

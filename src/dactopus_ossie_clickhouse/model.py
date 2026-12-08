@@ -22,15 +22,15 @@ from pydantic import ValidationError
 from dactopus_ossie_clickhouse._vendor.ossie import (
     OssieAIContextObject,
     OssieDataset,
-    OssieDocument,
     OssieExpression,
     OssieMetric,
     OssieNonportableExtension,
     OssieRelationship,
+    OssieSemanticModel,
 )
 
 SUPPORTED_VERSION = "0.3.0.dev0"
-# Dialects of a `dialects` entry this executor reads, in order of preference. The
+# Dialects of a `nonportable_dialects` entry this executor reads, in order of preference. The
 # expression's own `sql` comes before them (expression_choice). CLICKHOUSE is
 # ClickHouse's own SQL, read only where it means what the spec's reading means
 # (translate.clickhouse_problem, docs/decisions/clickhouse-dialect.md).
@@ -54,7 +54,7 @@ class ModelError(ValueError):
         super().__init__("\n".join(problems))
 
 
-def load_model(*paths: str | Path, time_zone: str | None = None) -> OssieDocument:
+def load_model(*paths: str | Path, time_zone: str | None = None) -> OssieSemanticModel:
     """Read one or more YAML or JSON Ossie files as one model and validate it.
 
     Ossie has no way to split a model across files, so several are combined
@@ -72,7 +72,7 @@ def load_model(*paths: str | Path, time_zone: str | None = None) -> OssieDocumen
     if not paths:
         raise TypeError("load_model() needs at least one path")
     paths = tuple(dict.fromkeys(map(Path, paths)))  # a path given twice is read once
-    read: list[tuple[Path, OssieDocument]] = []
+    read: list[tuple[Path, OssieSemanticModel]] = []
     problems: list[str] = []
     if time_zone is not None and (must := _zone(time_zone)):
         problems.append(f"time zone must be {must}, got {json.dumps(time_zone)}")
@@ -96,7 +96,7 @@ def load_model(*paths: str | Path, time_zone: str | None = None) -> OssieDocumen
     return doc if time_zone is None else _with_zone(doc, time_zone)
 
 
-def _with_zone(doc: OssieDocument, zone: str) -> OssieDocument:
+def _with_zone(doc: OssieSemanticModel, zone: str) -> OssieSemanticModel:
     """``doc`` with ``zone`` in its CLICKHOUSE entry, whatever zone that entry names."""
     data, _ = _extension(doc)  # load_model() checked it
     entry = OssieNonportableExtension(vendor_name=VENDOR, data=data | {"time_zone": zone})
@@ -104,7 +104,7 @@ def _with_zone(doc: OssieDocument, zone: str) -> OssieDocument:
     return doc.model_copy(update={"nonportable_extensions": [*others, entry]})
 
 
-def _read(path: Path, label: str) -> OssieDocument:
+def _read(path: Path, label: str) -> OssieSemanticModel:
     """One file checked against the schema; ``label`` starts each problem but a read error."""
     try:
         text = path.read_text()
@@ -113,7 +113,9 @@ def _read(path: Path, label: str) -> OssieDocument:
     # The SDK's document loaders, not model_validate: they also refuse what the
     # schema refuses but the field types cannot express (a null, a missing version).
     parse = (
-        OssieDocument.from_ossie_json if path.suffix == ".json" else OssieDocument.from_ossie_yaml
+        OssieSemanticModel.from_ossie_json
+        if path.suffix == ".json"
+        else OssieSemanticModel.from_ossie_yaml
     )
     try:
         return parse(text)
@@ -125,7 +127,7 @@ def _read(path: Path, label: str) -> OssieDocument:
         raise ModelError([label + str(e)]) from e
 
 
-def _clashes(read: list[tuple[Path, OssieDocument]]) -> list[str]:
+def _clashes(read: list[tuple[Path, OssieSemanticModel]]) -> list[str]:
     """Names defined in two files. Merging same-named objects is not supported."""
     problems: list[str] = []
     for kind, attr in _NAMED:
@@ -150,7 +152,7 @@ def _clashes(read: list[tuple[Path, OssieDocument]]) -> list[str]:
     return problems
 
 
-def _combine(docs: list[OssieDocument]) -> OssieDocument:
+def _combine(docs: list[OssieSemanticModel]) -> OssieSemanticModel:
     if len(docs) == 1:
         return docs[0]
 
@@ -168,7 +170,7 @@ def _combine(docs: list[OssieDocument]) -> OssieDocument:
     )
 
 
-def _ai_context(docs: list[OssieDocument]) -> str | OssieAIContextObject | None:
+def _ai_context(docs: list[OssieSemanticModel]) -> str | OssieAIContextObject | None:
     """Every file's root ``ai_context`` as one: instructions joined in file order,
     synonyms and examples united. A string when no file has the object form."""
     objects = [d.ai_context for d in docs if isinstance(d.ai_context, OssieAIContextObject)]
@@ -192,12 +194,12 @@ def _instructions(ai) -> str | None:
 _NAMED = (("dataset", "datasets"), ("metric", "metrics"), ("relationship", "relationships"))
 
 
-def check_model(doc: OssieDocument) -> list[str]:
+def check_model(doc: OssieSemanticModel) -> list[str]:
     """Semantic checks beyond the schema. Returns human-readable problems."""
     return _check_file(doc) + _check_whole(doc)
 
 
-def _check_file(doc: OssieDocument) -> list[str]:
+def _check_file(doc: OssieSemanticModel) -> list[str]:
     """What holds for one file on its own, so load_model can name the file."""
     problems: list[str] = []
     # The SDK admits only its schema's version, so this holds unless it widens
@@ -213,7 +215,7 @@ def _check_file(doc: OssieDocument) -> list[str]:
     return problems
 
 
-def _check_whole(doc: OssieDocument) -> list[str]:
+def _check_whole(doc: OssieSemanticModel) -> list[str]:
     """What needs every file: references resolve across them."""
     problems: list[str] = []
     datasets = {d.name: d for d in doc.datasets}
@@ -277,7 +279,7 @@ def _check_whole(doc: OssieDocument) -> list[str]:
     return problems
 
 
-def all_metrics(doc: OssieDocument) -> list[tuple[str, OssieMetric, OssieDataset | None]]:
+def all_metrics(doc: OssieSemanticModel) -> list[tuple[str, OssieMetric, OssieDataset | None]]:
     """Every metric with the name a question gives it and the dataset that declares
     it: a model's metric by its own name with None, a dataset's as ``dataset.metric``
     (spec, "Metric Scoping")."""
@@ -290,14 +292,14 @@ def all_metrics(doc: OssieDocument) -> list[tuple[str, OssieMetric, OssieDataset
 def overrides(ds: OssieDataset) -> dict:
     """The dataset's CLICKHOUSE entry, parsed; {} without one. Keys: dedup ("final" |
     "none"); without it, FINAL where the source keeps row versions. Raises ``ModelError``
-    for an entry check_model() refuses: an ``OssieDocument`` built in Python skips it."""
+    for an entry check_model() refuses: an ``OssieSemanticModel`` built in Python skips it."""
     data, problems = _extension(ds)
     if problems:
         raise ModelError(problems)
     return data
 
 
-def time_zone(doc: OssieDocument) -> str:
+def time_zone(doc: OssieSemanticModel) -> str:
     """The zone of the model's dates and wall-clock times, from its CLICKHOUSE entry;
     UTC without one. CURRENT_DATE is the date there, and a timestamp literal without
     an offset is read there. Raises ``ModelError`` like overrides()."""
@@ -342,7 +344,7 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
     return None
 
 
-def join_problems(doc: OssieDocument) -> list[str]:
+def join_problems(doc: OssieSemanticModel) -> list[str]:
     """join_problem() for every relationship; the planner refuses these at query time."""
     datasets = {d.name: d for d in doc.datasets}
     found = (join_problem(r, datasets[r.to]) for r in doc.relationships or [] if r.to in datasets)
@@ -399,7 +401,7 @@ _DATASET_KEYS = {"dedup": _one_of("final", "none")}
 _MODEL_KEYS = {"time_zone": _zone}
 
 
-def _extension(node: OssieDataset | OssieDocument) -> tuple[dict, list[str]]:
+def _extension(node: OssieDataset | OssieSemanticModel) -> tuple[dict, list[str]]:
     """The CLICKHOUSE entry of a dataset or of the model parsed, and the problems with it."""
     if isinstance(node, OssieDataset):
         where, keys = f"dataset {node.name!r}: {VENDOR} entry", _DATASET_KEYS
@@ -431,17 +433,17 @@ def expression_choice(expression: OssieExpression) -> tuple[str, str] | None:
     has none; the dialect of the expression's own `sql` is "sql".
 
     The spec's portable `sql` (OSSIE_SQL_2026) wins over an OSSIE_SQL_2026 entry in
-    `dialects` ("Expression"). Without it, an entry in SUPPORTED_DIALECTS; any other
+    `nonportable_dialects` ("Expression"). Without it, an entry in SUPPORTED_DIALECTS; any other
     dialect is opaque to Ossie and to this executor.
     """
     if expression.sql is not None:
         return "sql", expression.sql
-    by_dialect = {d.dialect: d.expression for d in expression.dialects or []}
+    by_dialect = {d.dialect: d.expression for d in expression.nonportable_dialects or []}
     return next(((d, by_dialect[d]) for d in SUPPORTED_DIALECTS if d in by_dialect), None)
 
 
 def dialects_of(expression: OssieExpression) -> str:
-    return ", ".join(sorted(d.dialect for d in expression.dialects or []))
+    return ", ".join(sorted(d.dialect for d in expression.nonportable_dialects or []))
 
 
 def _dialect_check(what: str, expression: OssieExpression) -> list[str]:
@@ -464,6 +466,9 @@ def _format(err: dict) -> str:
     if err["loc"][-1:] == ("custom_extensions",) and err["type"] == "extra_forbidden":
         # The name before apache/ossie#522; the version did not change with it.
         return f"{loc}: renamed nonportable_extensions, with data an object (apache/ossie#522)"
+    if err["loc"][-2:] == ("expression", "dialects") and err["type"] == "extra_forbidden":
+        # The name before apache/ossie#817; the version did not change with it.
+        return f"{loc}: the key 'dialects' was renamed 'nonportable_dialects' (apache/ossie#817)"
     if err["loc"][-3::2] == ("nonportable_extensions", "data") and isinstance(err["input"], str):
         return f"{loc}: must be an object, not a string (apache/ossie#522)"
     return f"{loc}: {err['msg']}"

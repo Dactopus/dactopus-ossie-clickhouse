@@ -114,7 +114,6 @@ CATALOG = [
     ("CONTAINS(s, 'a') = CONTAINS(s, 'c')", DUCK), ("NOT CONTAINS(s, 'z')", DUCK),
     ("STARTSWITH(s, 'ab')", 1), ("ENDSWITH(s, 'ab')", 0),
     ("s LIKE 'a%'", DUCK), ("s ILIKE 'A%'", DUCK), ("REGEXP_LIKE(s, 'a.*')", 1),
-    ("(s LIKE 'a!%' ESCAPE '!') = 0", DUCK),
     ("REGEXP_EXTRACT(s, 'b.')", DUCK), ("REGEXP_EXTRACT(s, 'a(b.)')", DUCK),
     ("REGEXP_EXTRACT(s, '(a)(b)', 2)", DUCK),
     ("REGEXP_EXTRACT(s, 'z')", DUCK), ("REGEXP_COUNT(s, '[a-c]')", 3),

@@ -274,7 +274,7 @@ def test_agg_is_checked_in_every_capitalization(call):
 def test_agg_is_refused_in_a_field_and_a_dataset_metric(tmp_path, where, dialects):
     item = {"name": "x", "expression": {"sql": "AGG(orders.revenue)"}}
     if dialects is not None:
-        item["expression"] = {"dialects": dialects}
+        item["expression"] = {"nonportable_dialects": dialects}
 
     def mutate(data):
         data["datasets"][0]["fields" if where == "a field" else "metrics"].append(item)
@@ -315,7 +315,9 @@ def test_agg_in_an_ansi_sql_model_metric_is_read_as_in_sql(tmp_path):
             {
                 "name": "m",
                 "expression": {
-                    "dialects": [{"dialect": "ANSI_SQL", "expression": "AGG(orders.revenue)"}]
+                    "nonportable_dialects": [
+                        {"dialect": "ANSI_SQL", "expression": "AGG(orders.revenue)"}
+                    ]
                 },
             }
         )

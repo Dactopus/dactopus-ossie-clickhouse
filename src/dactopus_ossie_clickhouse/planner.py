@@ -24,11 +24,11 @@ from sqlglot.dialects.clickhouse import ClickHouse
 from dactopus_ossie_clickhouse._vendor.ossie import (
     OssieDataset,
     OssieDataType,
-    OssieDocument,
     OssieExpression,
     OssieField,
     OssieMetric,
     OssieRelationship,
+    OssieSemanticModel,
 )
 from dactopus_ossie_clickhouse.model import (
     SOURCE_QUALIFIER,
@@ -643,7 +643,9 @@ def _repeated(inputs: Inputs, root: str, one_to_one: set[str]) -> Inputs:
     ]
 
 
-def unanswerable_metrics(model: OssieDocument, catalog: Catalog | None = None) -> dict[str, str]:
+def unanswerable_metrics(
+    model: OssieSemanticModel, catalog: Catalog | None = None
+) -> dict[str, str]:
     """Metrics the planner refuses in every question, with why.
 
     One that names an unknown field or reads no column, one with a column
@@ -783,7 +785,7 @@ def _in(keys: list[exp.Expression], sub: exp.Select) -> exp.In:
 
 @dataclass
 class Planner:
-    model: OssieDocument
+    model: OssieSemanticModel
     catalog: Catalog | None = None  # from Executor.introspect(); None means plain tables
     _datasets: dict[str, OssieDataset] = field(init=False)
     _fields: dict[str, dict[str, OssieField]] = field(init=False)

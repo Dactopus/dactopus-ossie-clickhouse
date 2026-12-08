@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from dactopus_ossie_clickhouse import SUPPORTED_VERSION, ModelError, load_model
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.model import overrides, time_zone
@@ -21,7 +21,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "tpcds.yaml"
 REFUSED_METRIC = {
     "name": "staff_noise",
     "expression": {
-        "dialects": [
+        "nonportable_dialects": [
             {
                 "dialect": "ANSI_SQL",
                 "expression": "SUM(store_sales.ss_ext_sales_price) / "
@@ -72,17 +72,17 @@ def test_reads_the_vendored_ossie_only(tmp_path):
 def test_executor_refuses_an_installed_ossie_document(tmp_path, monkeypatch):
     # The same code as another package, as an installed apache-ossie is: its classes are
     # not ours, and model.py's isinstance checks would misread them.
-    vendored = Path(sys.modules[OssieDocument.__module__].__file__).parent
+    vendored = Path(sys.modules[OssieSemanticModel.__module__].__file__).parent
     shutil.copytree(vendored, tmp_path / "ossie", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.syspath_prepend(str(tmp_path))
     try:
         import ossie
 
-        doc = ossie.OssieDocument.from_ossie_yaml(FIXTURE.read_text())
+        doc = ossie.OssieSemanticModel.from_ossie_yaml(FIXTURE.read_text())
     finally:
         for name in [n for n in sys.modules if n == "ossie" or n.startswith("ossie.")]:
             del sys.modules[name]
-    with pytest.raises(TypeError, match=r"model is a ossie\.models\.OssieDocument: pass"):
+    with pytest.raises(TypeError, match=r"model is a ossie\.models\.OssieSemanticModel: pass"):
         Executor(None, doc)
 
 
@@ -109,7 +109,7 @@ def test_wrong_version(tmp_path, tpcds):
 
 def test_supported_version_is_the_sdk_version():
     # The SDK admits only its schema's version; this build must name the same one.
-    assert OssieDocument.model_fields["version"].default == SUPPORTED_VERSION
+    assert OssieSemanticModel.model_fields["version"].default == SUPPORTED_VERSION
 
 
 def test_missing_version(tmp_path, tpcds):
@@ -169,10 +169,18 @@ def test_missing_required_field(tmp_path, tpcds):
 
 def test_dangling_relationship(tmp_path, tpcds):
     tpcds["relationships"][0]["to"] = "nowhere"
-    tpcds["relationships"][1]["to_columns"] = ["a", "b"]
     ps = problems_of(tmp_path, tpcds)
     assert any("'nowhere' does not exist" in p for p in ps)
-    assert any("'store_sales_to_customer': from_columns and to_columns differ" in p for p in ps)
+
+
+def test_relationship_columns_differ_in_length(tmp_path, tpcds):
+    # The SDK refuses it since apache/ossie#852, before any check of ours.
+    tpcds["relationships"][1]["to_columns"] = ["a", "b"]
+    ps = problems_of(tmp_path, tpcds)
+    assert any(
+        "relationship 'store_sales_to_customer': from_columns (1) and to_columns (2) must have" in p
+        for p in ps
+    ), ps
 
 
 def test_keys_and_relationship_columns_name_fields(tmp_path, tpcds):
@@ -214,7 +222,7 @@ def test_a_datasets_fields_and_metrics_share_one_namespace(tmp_path, tpcds):
 
 def _only_dax(node):
     """``node``'s expression in a dialect nothing here reads, with no ``sql``."""
-    node["expression"] = {"dialects": [{"dialect": "DAX", "expression": "SUM([x])"}]}
+    node["expression"] = {"nonportable_dialects": [{"dialect": "DAX", "expression": "SUM([x])"}]}
 
 
 def test_a_datasets_metric_needs_a_supported_dialect(tmp_path, tpcds):
@@ -231,7 +239,7 @@ def _to_dialects(node):
     if isinstance(node, dict):
         return {
             k: (
-                {"dialects": [{"dialect": "ANSI_SQL", "expression": v["sql"]}]}
+                {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": v["sql"]}]}
                 if k == "expression" and isinstance(v, dict) and set(v) == {"sql"}
                 else _to_dialects(v)
             )
@@ -251,8 +259,30 @@ def test_expressions_in_dialects_answer_as_sql_does(tmp_path, tpcds):
     )
 
 
+def test_the_old_dialects_key_is_refused_with_its_new_name(tmp_path, tpcds):
+    # apache/ossie#817 renamed it without an alias; the SDK says only "extra inputs".
+    field = tpcds["datasets"][0]["fields"][0]
+    field["expression"] = {"dialects": [{"dialect": "ANSI_SQL", "expression": "1"}]}
+    metric = tpcds["metrics"][0]
+    metric["expression"] = {"dialects": [{"dialect": "ANSI_SQL", "expression": "COUNT(*)"}]}
+    assert problems_of(tmp_path, tpcds) == [
+        "datasets.0.fields.0.expression.dialects: the key 'dialects' was renamed "
+        "'nonportable_dialects' (apache/ossie#817)",
+        "metrics.0.expression.dialects: the key 'dialects' was renamed "
+        "'nonportable_dialects' (apache/ossie#817)",
+    ]
+
+
+def test_nonportable_dialects_load(tmp_path, tpcds):
+    field = tpcds["datasets"][0]["fields"][0]
+    field["expression"] = {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": "1"}]}
+    load_model(write(tmp_path, tpcds))
+
+
 def test_sql_needs_no_supported_dialect(tmp_path, tpcds):
-    tpcds["metrics"][0]["expression"]["dialects"] = [{"dialect": "DAX", "expression": "SUM([x])"}]
+    tpcds["metrics"][0]["expression"]["nonportable_dialects"] = [
+        {"dialect": "DAX", "expression": "SUM([x])"}
+    ]
     load_model(write(tmp_path, tpcds))
 
 
@@ -417,7 +447,7 @@ def test_model_and_dataset_keys_stay_apart(tmp_path, tpcds):
 def test_time_zone_checks_a_document_built_in_python(tpcds):
     tpcds["nonportable_extensions"] = [_clickhouse({"time_zone": "Mars/Olympus"})]
     with pytest.raises(ModelError, match="'time_zone' must be"):
-        time_zone(OssieDocument.model_validate(tpcds))
+        time_zone(OssieSemanticModel.model_validate(tpcds))
 
 
 def test_time_zone_given_replaces_the_model_s(tmp_path, tpcds):
@@ -478,9 +508,9 @@ def test_cli_time_zone(tmp_path, tpcds, capsys, monkeypatch):
 
 
 def test_overrides_checks_a_document_built_in_python(tpcds):
-    # Executor accepts an OssieDocument that never went through load_model.
+    # Executor accepts an OssieSemanticModel that never went through load_model.
     tpcds["datasets"][0]["nonportable_extensions"] = [_clickhouse({"dedup": "None"})]
-    doc = OssieDocument.model_validate(tpcds)
+    doc = OssieSemanticModel.model_validate(tpcds)
     with pytest.raises(ModelError, match="'dedup' must be"):
         overrides(doc.datasets[0])
 

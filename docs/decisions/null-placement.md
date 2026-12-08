@@ -28,7 +28,7 @@ expected values by hand.
 Which expressions it covers. `sql` is the `OSSIE_SQL_2026` form
 (`spec.md`: "the top-level `sql` is authoritative and consumers MUST use
 it as the OSSIE_SQL_2026 form"), and so is an `OSSIE_SQL_2026` entry in
-`dialects`. An `ANSI_SQL` entry is, for the spec, an opaque dialect that
+`nonportable_dialects`. An `ANSI_SQL` entry is, for the spec, an opaque dialect that
 "keeps its own semantics". This project reads it with the same rule all
 the same: the SQL standard leaves the placement of NULLs to the
 implementation, so the spec's default is a conforming choice, and one

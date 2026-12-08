@@ -21,7 +21,11 @@ from sqlglot.dialects.dialect import Dialect
 from sqlglot.parser import Parser
 from sqlglot.tokens import TokenType
 
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDataset, OssieDocument, OssieExpression
+from dactopus_ossie_clickhouse._vendor.ossie import (
+    OssieDataset,
+    OssieExpression,
+    OssieSemanticModel,
+)
 from dactopus_ossie_clickhouse.model import (
     CLICKHOUSE_DIALECT,
     DEFAULT_TIME_ZONE,
@@ -378,7 +382,7 @@ METRIC_RESERVED = (
     '"Metric Definition: METRIC (RESERVED)"); no Ossie SQL expression may call it, and this '
     "executor gives it no meaning"
 )
-# expression_choice reads an expression's `sql`, then its `dialects` in the order of
+# expression_choice reads an expression's `sql`, then its `nonportable_dialects` in the order of
 # SUPPORTED_DIALECTS (OSSIE_SQL_2026, ANSI_SQL, CLICKHOUSE): a CLICKHOUSE text is read
 # only when the expression has no `sql` and no OSSIE_SQL_2026 or ANSI_SQL text.
 METRIC_WAY_OUT = (
@@ -568,6 +572,38 @@ def _shape_problem(node: exp.Expression) -> str | None:
     return None
 
 
+# What SQLGlot's default dialect reads and the spec's grammar has no token or rule for
+# (compliance/expressions/invalid.txt, apache/ossie#841). SQLGlot reads `x::int` as the
+# Cast of CAST(x AS INT), which is valid, so `::`, and with it `[` and `{`, are found in
+# the tokens, where a string, a quoted name or a comment holding one is not.
+_VENDOR_TOKENS = {
+    TokenType.DCOLON: "'::' casts are not part of Ossie SQL; write CAST(x AS type)",
+    TokenType.L_BRACKET: "'[...]' arrays and subscripts are not part of Ossie SQL",
+    TokenType.L_BRACE: "'{...}' literals are not part of Ossie SQL",
+}
+
+
+def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
+    """What ``expression``, read as Ossie SQL, uses that the spec's grammar lacks, or None.
+    A text in the CLICKHOUSE dialect is not asked: it is ClickHouse's, and is read as
+    written where the SQL sent says the same (clickhouse_problem)."""
+    try:
+        tokens = OssieSQL().tokenize(expression)
+    except sqlglot.errors.SqlglotError:
+        tokens = []
+    for token in tokens:
+        if token.token_type in _VENDOR_TOKENS:
+            return _VENDOR_TOKENS[token.token_type]
+    if tree.find(exp.Escape):
+        return "LIKE ... ESCAPE is not part of Ossie SQL"
+    for star in tree.find_all(exp.Star):
+        # `t.*` is a Column holding the Star: judge the Column's place.
+        node = star.parent if isinstance(star.parent, exp.Column) else star
+        if not isinstance(node.parent, exp.Func):
+            return "'*' is only valid as the argument of a function call, as in COUNT(*)"
+    return None
+
+
 def parse(
     expression: str, question: bool = False, named: bool = False, field: bool = False
 ) -> exp.Expression:
@@ -580,6 +616,8 @@ def parse(
         tree = sqlglot.parse_one(expression, read=QuestionSQL if question else OssieSQL)
     except sqlglot.errors.SqlglotError as e:
         raise ValueError(f"cannot parse {expression!r}: {str(e).splitlines()[0]}") from e
+    if not isinstance(expression, ClickHouseText) and (problem := _vendor_syntax(expression, tree)):
+        raise ValueError(f"{problem}: {expression!r}")
     for node in tree.walk():
         if isinstance(node, _DISALLOWED):
             raise ValueError(
@@ -1221,7 +1259,7 @@ def clickhouse_problem(text: str) -> str | None:
     )
 
 
-def untranslatable(model: OssieDocument) -> tuple[dict[str, str], dict[str, str]]:
+def untranslatable(model: OssieSemanticModel) -> tuple[dict[str, str], dict[str, str]]:
     """Fields ("dataset.field") and metrics (a dataset's as "dataset.metric") whose
     expression does not translate, with why.
 

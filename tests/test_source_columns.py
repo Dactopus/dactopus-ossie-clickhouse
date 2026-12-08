@@ -378,7 +378,7 @@ def field_refusal(call: str, text: str) -> str:
 
 
 def test_the_reason_says_ossie_sql_and_where_a_field_or_metric_may_call_metric(tmp_path):
-    # expression_choice reads `sql` before `dialects`, so a CLICKHOUSE text counts only
+    # expression_choice reads `sql` before `nonportable_dialects`, so a CLICKHOUSE text counts only
     # when the expression has no `sql`: the way out says so. A question has none.
     fields, metrics = untranslatable(build(tmp_path, with_metric_calls))
     way_out = (
@@ -402,9 +402,11 @@ def test_another_text_beside_a_clickhouse_text_keeps_the_field_hidden(tmp_path, 
         both = (
             {"sql": text}
             if other == "sql"
-            else {"dialects": [{"dialect": other, "expression": text}]}
+            else {"nonportable_dialects": [{"dialect": other, "expression": text}]}
         )
-        both.setdefault("dialects", []).append({"dialect": "CLICKHOUSE", "expression": text})
+        both.setdefault("nonportable_dialects", []).append(
+            {"dialect": "CLICKHOUSE", "expression": text}
+        )
         data["datasets"][0]["fields"].append({"name": "both", "expression": both})
 
     fields, _ = untranslatable(build(tmp_path, mutate))
@@ -522,7 +524,7 @@ def test_a_user_defined_function_named_metric_does_not_let_a_call_through(tmp_pa
 
 
 def clickhouse_text(text: str) -> dict:
-    return {"dialects": [{"dialect": "CLICKHOUSE", "expression": text}]}
+    return {"nonportable_dialects": [{"dialect": "CLICKHOUSE", "expression": text}]}
 
 
 def with_clickhouse_metric_calls(data):

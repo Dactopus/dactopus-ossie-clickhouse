@@ -16,7 +16,7 @@ from collections.abc import Callable
 from importlib.metadata import version
 from typing import Any
 
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.access import Policy
 from dactopus_ossie_clickhouse.executor import Executor, connect
 from dactopus_ossie_clickhouse.model import all_metrics, time_zone
@@ -44,7 +44,7 @@ def _brief(obj, **extra) -> dict[str, Any]:
     return d | extra
 
 
-def summary(model: OssieDocument, clock: dict[str, Any] | None = None) -> dict[str, Any]:
+def summary(model: OssieSemanticModel, clock: dict[str, Any] | None = None) -> dict[str, Any]:
     """The whole model in one screen: names, descriptions, synonyms, no fields.
     ``clock`` is ``Executor.clock()``: today and now in the model's zone."""
     return {
@@ -63,7 +63,7 @@ def summary(model: OssieDocument, clock: dict[str, Any] | None = None) -> dict[s
     }
 
 
-def instructions(model: OssieDocument) -> str:
+def instructions(model: OssieSemanticModel) -> str:
     """The server's instructions: how to ask, then the model's own instructions.
 
     They reach the agent whichever tool it calls first; list_model repeats
@@ -98,7 +98,7 @@ def instructions(model: OssieDocument) -> str:
     return text
 
 
-def _objects(model: OssieDocument):
+def _objects(model: OssieSemanticModel):
     for d in model.datasets:
         yield "dataset", d.name, d
         for f in d.fields or []:
@@ -107,7 +107,7 @@ def _objects(model: OssieDocument):
         yield "metric", name, m
 
 
-def search(model: OssieDocument, text: str, limit: int = 20) -> list[dict[str, Any]]:
+def search(model: OssieSemanticModel, text: str, limit: int = 20) -> list[dict[str, Any]]:
     """Objects whose name, description or synonyms contain every word of ``text``: up
     to ``limit`` datasets and fields, then up to ``limit`` metrics. One limit for all
     let a broad word ("refund") fill it with fields before the metrics came (#66)."""
@@ -126,7 +126,7 @@ def _edge(r) -> str:
     return f"{r.from_dataset}({', '.join(r.from_columns)}) -> {r.to}({', '.join(r.to_columns)})"
 
 
-def describe(model: OssieDocument, name: str) -> dict[str, Any]:
+def describe(model: OssieSemanticModel, name: str) -> dict[str, Any]:
     """Everything about one dataset, field (``dataset.field``) or metric."""
     for kind, obj_name, obj in _objects(model):
         if obj_name.upper() != name.upper():
@@ -163,7 +163,7 @@ def describe(model: OssieDocument, name: str) -> dict[str, Any]:
 
 
 def build_server(
-    model: OssieDocument,
+    model: OssieSemanticModel,
     client_factory: Callable[[], Any] = connect,
     policy: Policy | None = None,
 ):

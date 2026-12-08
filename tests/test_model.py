@@ -151,6 +151,24 @@ def test_duplicate_key(tmp_path, suffix):
     assert any("duplicate key 'name'" in problem for problem in e.value.problems)
 
 
+def test_a_key_names_each_field_once_in_any_case(tmp_path, tpcds):
+    # Spec, "Datasets": `[email, EMAIL]` names one field twice. The SDK compares as written.
+    store = next(d for d in tpcds["datasets"] if d["name"] == "store")
+    store["primary_key"] = ["s_store_sk", "S_STORE_SK"]
+    store["unique_keys"] = [["s_store_id"], ["s_state", "s_city", "S_State"]]
+    assert problems_of(tmp_path, tpcds) == [
+        "dataset 'store': primary_key names field 'S_STORE_SK' more than once "
+        "(names compare without case)",
+        "dataset 'store': unique_keys names field 'S_State' more than once "
+        "(names compare without case)",
+    ]
+
+
+def test_the_sdk_refuses_a_key_that_repeats_a_field_as_written(tmp_path, tpcds):
+    tpcds["datasets"][0]["primary_key"] = [*tpcds["datasets"][0]["primary_key"] * 2]
+    assert any("repeats" in p for p in problems_of(tmp_path, tpcds))
+
+
 def test_empty_key(tmp_path, tpcds):
     # An empty key names no column; the SDK refuses it since apache/ossie#574.
     tpcds["datasets"][0]["primary_key"] = []

@@ -1,3 +1,4 @@
+import copy
 from dataclasses import replace
 
 import pytest
@@ -300,6 +301,42 @@ def test_order_by_takes_the_direction_from_the_last_word(item, tail):
     metrics = ("Grand Total",) if item.startswith("Grand") else ("Order Lines.total", "Grand Total")
     sql = _spaced().sql(Query(metrics, ("Order Lines.region",), order_by=(item,)))
     assert tail in sql
+
+
+# A selected name that ends in " asc" or " desc" is the name when the whole item is it;
+# a direction after it is still the last word.
+@pytest.mark.parametrize(
+    ("item", "tail"),
+    [
+        ("Revenue desc", 'ORDER BY "Revenue desc" ASC, region ASC'),
+        ("REVENUE DESC", 'ORDER BY "Revenue desc" ASC, region ASC'),
+        ("Revenue desc asc", 'ORDER BY "Revenue desc" ASC, region ASC'),
+        ("Revenue desc desc", 'ORDER BY "Revenue desc" DESC, region ASC'),
+        ("Revenue desc DESC", 'ORDER BY "Revenue desc" DESC, region ASC'),
+        ("Net asc", 'ORDER BY "Net asc" ASC, region ASC'),
+        ("Net asc desc", 'ORDER BY "Net asc" DESC, region ASC'),
+        ("region desc", "ORDER BY region DESC"),
+    ],
+)
+def test_order_by_reads_a_selected_name_that_ends_in_a_direction_as_the_name(item, tail):
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
+
+    data = copy.deepcopy(SPACED)
+    data["metrics"] = [
+        {"name": "Revenue desc", "expression": {"sql": 'SUM("Order Lines".amount)'}},
+        {"name": "Net asc", "expression": {"sql": 'MAX("Order Lines".amount)'}},
+    ]
+    planner = Planner(OssieSemanticModel.model_validate(data))
+    sql = planner.sql(Query(("Revenue desc", "Net asc"), ("Order Lines.region",), order_by=(item,)))
+    assert tail in sql
+
+
+def test_order_by_with_a_direction_word_that_is_no_selected_name_still_reads_the_direction():
+    # "Order Lines.total" is selected, "Order Lines.total desc" is not a name.
+    sql = _spaced().sql(
+        Query(("Order Lines.total",), ("Order Lines.region",), order_by=("Order Lines.total desc",))
+    )
+    assert 'ORDER BY "Order Lines.total" DESC' in sql
 
 
 @pytest.mark.parametrize("item", ["Order Lines.total sideways", "Order Lines sideways", "x"])

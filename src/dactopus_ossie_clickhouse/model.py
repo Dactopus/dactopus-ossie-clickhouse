@@ -285,16 +285,25 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
 
 
 def _question_names(doc: OssieSemanticModel) -> list[str]:
-    """Metrics a question cannot tell apart. A name has no quoting, so a dot in a
-    dataset's or metric's name lets two metrics share one question name: dataset
+    """Metrics and fields a question cannot tell apart. A name has no quoting, so a dot
+    in a dataset's or metric's name lets two metrics share one question name: dataset
     ``a``'s metric ``b.c`` and dataset ``a.b``'s metric ``c`` are both ``a.b.c``, as
-    are the model's metric ``a.b`` and dataset ``a``'s metric ``b``. Names resolve
-    case-insensitively. Two metrics of one scope are ``_duplicates``' to report."""
+    are the model's metric ``a.b`` and dataset ``a``'s metric ``b``. The model's metric
+    ``a.b`` also shares its name with dataset ``a``'s field ``b``, which a filter or an
+    ``order_by`` would read instead. Names resolve case-insensitively. Two metrics of
+    one scope are ``_duplicates``' to report."""
     groups: dict[str, dict[str | None, str]] = {}
     for name, m, d in all_metrics(doc):
         scope = d.name.upper() if d else None
         who = f"dataset {d.name!r} metric {m.name!r}" if d else f"the model's metric {m.name!r}"
         groups.setdefault(name.upper(), {}).setdefault(scope, who)
+    for d in doc.datasets:
+        for f in d.fields or []:
+            key = f"{d.name}.{f.name}".upper()
+            # The model's metric only: a field against a metric of its own dataset is
+            # checked with the dataset's names.
+            if None in groups.get(key, {}):
+                groups[key][f"field {key}"] = f"dataset {d.name!r} field {f.name!r}"
     problems = []
     for key, scopes in groups.items():
         if len(scopes) < 2:

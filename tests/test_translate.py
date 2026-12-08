@@ -467,7 +467,7 @@ WAY_OUT = {
     "x::int": ("CAST(x AS type)", None),
     "ARRAY[1, 2]": ("array(1, 2)", "[1, 2]"),
     "[1, 2]": ("array(1, 2)", "[1, 2]"),
-    "x IN [1, 2]": ("array(1, 2)", "[1, 2]"),
+    "x IN [1, 2]": ("x IN (1, 2)", "x IN [1, 2]"),
     "x[1]": ("arrayElement(x, 2)", None),
     "a.b[i]": ("arrayElement(a.b, i)", "a.b[i]"),
     "{'a': 1}": ("map(key, value)", None),
@@ -533,6 +533,51 @@ def test_the_advised_text_is_ossie_sql_and_runs(clickhouse, text):
 def test_the_advised_clickhouse_text_runs_as_written(clickhouse, text, expected):
     sql = to_clickhouse(parse(ClickHouseText(text)))
     assert clickhouse.query(f"SELECT {sql}").result_rows == [(expected,)]
+
+
+# Right of IN, the elements are the set: a list in parentheses is the Ossie SQL for it, and
+# array(1, 2) there is refused ("IN needs at least one value"). Beside IN or in parentheses
+# after it, a literal is a value, and array(1, 2) is right.
+IN_LISTS = {
+    "x IN [1, 2]": True,
+    "x NOT IN [1, 2]": True,
+    "x IN ARRAY[1, 2]": True,
+    "x IN [1, 2] AND y > 1": True,
+    "x IN ([1, 2])": False,
+    "x = [1, 2]": False,
+    "COALESCE(x, [1, 2]) IN (1)": False,
+}
+
+
+@pytest.mark.parametrize("text", IN_LISTS)
+def test_an_array_literal_right_of_in_is_advised_as_a_list(text):
+    for kwargs in ({}, {"question": True}):
+        with pytest.raises(ValueError, match="array literals") as e:
+            parse(text, **kwargs)
+        assert ("x IN (1, 2)" in str(e.value)) == IN_LISTS[text]
+        assert ("array(1, 2)" in str(e.value)) == (not IN_LISTS[text])
+
+
+def test_array_in_is_refused_so_array_is_not_advised_right_of_in():
+    with pytest.raises(ValueError, match="IN needs at least one value"):
+        parse("x IN array(1, 2)")
+
+
+@pytest.mark.parametrize("old", ["x IN [1, 2]", "x NOT IN [1, 2]"])
+def test_the_advised_list_answers_as_the_array_literal_did(clickhouse, old):
+    advised = old.replace("[1, 2]", "(1, 2)")
+    before = sqlglot.transpile(old, write="clickhouse")[0]
+    rows = "FROM (SELECT arrayJoin([0, 1, 2, 3]) AS x)"
+    got = clickhouse.query(f"SELECT {to_clickhouse(advised)} {rows}").result_rows
+    assert got == clickhouse.query(f"SELECT {before} {rows}").result_rows
+    assert len(set(got)) == 2
+
+
+def test_the_clickhouse_text_offered_for_an_in_list_runs_as_written(clickhouse):
+    assert clickhouse_problem("x IN [1, 2]") is None
+    sql = to_clickhouse(parse(ClickHouseText("x IN [1, 2]")))
+    rows = "FROM (SELECT arrayJoin([0, 1, 2, 3]) AS x)"
+    assert clickhouse.query(f"SELECT {sql} {rows}").result_rows == [(0,), (1,), (1,), (0,)]
 
 
 # A subscript is classified by its tree, not by the token before `[`: `date`, `values` and

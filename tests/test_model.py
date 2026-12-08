@@ -308,7 +308,7 @@ def test_a_model_metric_may_not_take_a_datasets_metric_name(tmp_path, tpcds):
     tpcds["metrics"][0]["name"] = "Store_Sales.total_quantity"
     assert problems_of(tmp_path, tpcds) == [
         "the model's metric 'Store_Sales.total_quantity' and dataset 'store_sales' metric "
-        "'total_quantity' are both asked for as 'store_sales.total_quantity'; "
+        "'total_quantity' are both asked for as 'Store_Sales.total_quantity'; "
         "names compare without case, so rename one"
     ]
 
@@ -355,7 +355,7 @@ def test_a_model_metric_against_a_datasets_field_with_a_dot(tmp_path):
     # order_by on 'a.b' would read the field.
     data = dotted("m", "z", "y", model_metric="A.ID")
     assert problems_of(tmp_path, data) == [
-        "the model's metric 'A.ID' and dataset 'a' field 'id' are both asked for as 'a.id'; "
+        "the model's metric 'A.ID' and dataset 'a' field 'id' are both asked for as 'A.ID'; "
         "names compare without case, so rename one"
     ]
 
@@ -445,9 +445,19 @@ def test_a_planner_builds_on_a_python_built_model_without_a_shared_name():
 
 def test_a_question_name_collision_ignores_case(tmp_path):
     assert problems_of(tmp_path, dotted("B.c", "A.b", "C")) == [
-        "dataset 'a' metric 'B.c' and dataset 'A.b' metric 'C' are both asked for as 'a.b.c'; "
+        "dataset 'a' metric 'B.c' and dataset 'A.b' metric 'C' are both asked for as 'a.B.c'; "
         "names compare without case, so rename one"
     ]
+
+
+def test_the_shared_name_is_printed_in_the_spelling_the_model_uses(tmp_path):
+    # The first spelling met, not the lowercased key the names are compared by.
+    for data, name in [
+        (dotted("Sales.Total", "a.Sales", "Total"), "a.Sales.Total"),
+        (dotted("m", "z", "y", model_metric="A.Id"), "A.Id"),
+    ]:
+        (problem,) = problems_of(tmp_path, data)
+        assert f"are both asked for as {name!r};" in problem
 
 
 def test_three_metrics_with_one_question_name_are_one_problem(tmp_path):

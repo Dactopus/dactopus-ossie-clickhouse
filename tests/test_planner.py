@@ -244,11 +244,68 @@ def test_order_by():
         PlanError, match="not a selected metric or dimension \\(did you mean: total_sales"
     ):
         P.sql(Query(metrics=("total_sales",), order_by=("total_sale",)))
-    with pytest.raises(PlanError, match="use 'name'"):
+    with pytest.raises(PlanError, match="'total_sales down' is not a selected metric or dim"):
         P.sql(Query(metrics=("total_sales",), order_by=("total_sales down",)))
     # i_brand is selectable as "i_brand" and "item.i_brand"; the hint names it once.
     with pytest.raises(PlanError, match=r"\(did you mean: i_brand\?\)$"):
         P.sql(Query(metrics=("total_sales",), dimensions=("item.i_brand",), order_by=("brand",)))
+
+
+SPACED = {
+    "version": "0.3.0.dev0",
+    "name": "spaced",
+    "datasets": [
+        {
+            "name": "Order Lines",
+            "source": "ossie_order_names.lines",
+            "fields": [
+                {"name": "region", "expression": {"sql": "region"}},
+                {"name": "amount", "expression": {"sql": "amount"}},
+            ],
+            "metrics": [{"name": "total", "expression": {"sql": "SUM(amount)"}}],
+        }
+    ],
+    "metrics": [{"name": "Grand Total", "expression": {"sql": 'SUM("Order Lines".amount)'}}],
+}
+
+
+def _spaced() -> Planner:
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
+
+    return Planner(OssieSemanticModel.model_validate(SPACED))
+
+
+def test_a_space_in_a_metric_name_does_not_break_the_default_order():
+    # The default order is name and direction, not a string split at its first space.
+    sql = _spaced().sql(Query(("Order Lines.total",), ("Order Lines.region",)))
+    assert "ORDER BY " in sql
+    assert 'ORDER BY "Order Lines.total" DESC, region ASC' in sql
+    sql = _spaced().sql(Query(("Grand Total",), ("Order Lines.region",)))
+    assert 'ORDER BY "Grand Total" DESC, region ASC' in sql
+
+
+@pytest.mark.parametrize(
+    ("item", "tail"),
+    [
+        ("Order Lines.total", 'ORDER BY "Order Lines.total" ASC, region ASC'),
+        ("Order Lines.total asc", 'ORDER BY "Order Lines.total" ASC, region ASC'),
+        ("Order Lines.total DESC", 'ORDER BY "Order Lines.total" DESC, region ASC'),
+        ("  order lines.TOTAL   Desc ", 'ORDER BY "Order Lines.total" DESC, region ASC'),
+        ("Grand Total desc", 'ORDER BY "Grand Total" DESC, region ASC'),
+        ("Grand Total", 'ORDER BY "Grand Total" ASC, region ASC'),
+        ("region desc", "ORDER BY region DESC"),
+    ],
+)
+def test_order_by_takes_the_direction_from_the_last_word(item, tail):
+    metrics = ("Grand Total",) if item.startswith("Grand") else ("Order Lines.total", "Grand Total")
+    sql = _spaced().sql(Query(metrics, ("Order Lines.region",), order_by=(item,)))
+    assert tail in sql
+
+
+@pytest.mark.parametrize("item", ["Order Lines.total sideways", "Order Lines sideways", "x"])
+def test_order_by_still_refuses_what_is_not_a_selected_name(item):
+    with pytest.raises(PlanError, match="order_by .* is not a selected metric or dimension"):
+        _spaced().sql(Query(("Order Lines.total",), ("Order Lines.region",), order_by=(item,)))
 
 
 def test_deterministic():

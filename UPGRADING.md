@@ -30,19 +30,29 @@ upgrade.
   with the old key does not load, and the message names the expression by
   its position, such as `datasets.0.fields.0.expression.dialects`, and the
   new key.
-- Write `CAST(x AS type)` for `x::type`, `arrayElement(x, i)` for `x[i]`
-  (the index counts from 1), name the columns where a `*` stands outside
-  `COUNT(*)` (`COUNT(DISTINCT *)`, `COUNT(t.*)`, `myfn(*)`), and put
-  `ARRAY[...]`, `{...}` and `x LIKE ... ESCAPE ...` in a `CLICKHOUSE`
-  text of the expression: Ossie SQL no longer reads them, because the
-  spec's grammar has none of them
-  ([apache/ossie#841](https://github.com/apache/ossie/pull/841)). Remove
-  the expression's `sql` when you add the `CLICKHOUSE` text: `sql` is
-  read first, and the `CLICKHOUSE` text only without it. A field or
-  metric that writes one is hidden, with every metric and question over
-  it, and `validate` names it; a question that writes one is refused. A
-  `CLICKHOUSE` text is not affected. `COUNT(*)`, with `FILTER` or `OVER`,
-  stays.
+- Rewrite what Ossie SQL no longer reads, because the spec's grammar has
+  none of it ([apache/ossie#841](https://github.com/apache/ossie/pull/841)):
+  `x::type` as `CAST(x AS type)`, `ARRAY[1, 2]` and `[1, 2]` as
+  `array(1, 2)`, `{...}` as `map(key, value)`, `x[i]` as
+  `arrayElement(x, i + 1)`, and a `*` outside `COUNT(*)`
+  (`COUNT(DISTINCT *)`, `COUNT(t.*)`, `myfn(*)`) as the columns it stands
+  for. `x LIKE ... ESCAPE ...`, an array literal such as `[1, 2]` and a
+  `*` can stay as they are in a `CLICKHOUSE` text of the expression;
+  `x[i]` and `{...}` cannot, because ClickHouse reads them otherwise. Remove the
+  expression's `sql` when you add the `CLICKHOUSE` text: `sql` is read
+  first, and the `CLICKHOUSE` text only without it. A field or metric that
+  writes one of these is hidden, with every metric and question over it,
+  and `validate` names it; a question that writes one is refused, and has
+  no `CLICKHOUSE` text to move it to. A `CLICKHOUSE` text is not affected.
+  `COUNT(*)`, with `FILTER` or `OVER`, stays.
+- Expect `arrayElement(x, i)`, written for `x[i]`, to return the element
+  before the one `x[i]` returned: `x[i]` counted from 0 here, so `tags[1]`
+  was the second element, and `arrayElement(tags, 1)` is the first
+  (ClickHouse counts from 1). Add 1 to the index when you rewrite it.
+- Build a model in Python with
+  `dactopus_ossie_clickhouse._vendor.ossie.OssieSemanticModel`, as
+  `load_model` does: `OssieDocument` is now a base class without `name`
+  and `datasets`, so a model built with it no longer has either.
 - Pass a tool of the MCP server only the arguments it takes: a call with
   another key (`filter` for `filters`, `dimension`, `order`) was answered
   as if the key were absent, and is now refused with an error that names
@@ -56,11 +66,12 @@ upgrade.
   an `order_by` on `a.b` read the field. Such a model no longer loads, and
   the message names both.
 - Fix a model that Ossie 0.3's stricter schema refuses, if it loaded
-  before: a key that names a field twice (`primary_key: [id, id]`, and
-  `[id, ID]`, since names compare without case) and a
+  before: a key that names a field twice (`primary_key: [id, id]`) and a
   `nonportable_extensions` `data` value that JSON cannot represent, such
   as a YAML date (`since: 2026-01-01`; quote it). The message says where
-  the key or the value is.
+  the key or the value is. This executor also refuses `[id, ID]`: names
+  compare without case, so it names one field twice, which the schema
+  does not check.
 
 ## 0.19.0
 

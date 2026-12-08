@@ -320,6 +320,36 @@ def test_ossie_reads_source_columns():
 
 
 @pytest.mark.skipif("OSSIE_REPO" not in os.environ, reason="OSSIE_REPO: a checkout of apache/ossie")
+def test_ossie_defines_a_step_by_declared_cardinality():
+    text = (Path(os.environ["OSSIE_REPO"]) / "core-spec" / "wide_table_semantics.md").read_text()
+    if "cardinality" not in text:
+        pytest.skip("this checkout of apache/ossie predates relationship cardinality (#794)")
+    assert (
+        "A **step** crosses a relationship from `from` to `to` if its declared cardinality is "
+        "`ManyToOne` or `OneToOne`, and from `to` to `from` if it is `OneToMany` or `OneToOne`."
+    ) in text, (
+        "apache/ossie's wide_table_semantics.md no longer defines a step by the declared "
+        "cardinality as before: check model.relationship_steps and "
+        "docs/decisions/many-to-one.md"
+    )
+
+
+def test_ossie_cardinality_is_absent_by_default_and_has_three_values():
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieRelationship
+    from dactopus_ossie_clickhouse._vendor.ossie.models import OssieCardinality
+
+    relationship = OssieRelationship.model_validate(
+        {"name": "r", "from": "a", "to": "b", "from_columns": ["x"], "to_columns": ["y"]}
+    )
+    values = sorted(c.value for c in OssieCardinality)
+    assert relationship.cardinality is None and values == ["ManyToOne", "OneToMany", "OneToOne"], (
+        f"apache-ossie's relationship cardinality is {relationship.cardinality!r} when the key "
+        f"is absent and its values are {values}: check model.declared_cardinality and "
+        "model.relationship_steps"
+    )
+
+
+@pytest.mark.skipif("OSSIE_REPO" not in os.environ, reason="OSSIE_REPO: a checkout of apache/ossie")
 def test_tpcds_fixture_matches_ossie_example():
     example = Path(os.environ["OSSIE_REPO"]) / "examples" / "tpcds_semantic_model.yaml"
     assert (FIXTURES / "tpcds.yaml").read_text() == example.read_text(), (

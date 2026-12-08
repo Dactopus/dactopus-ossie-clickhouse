@@ -315,7 +315,9 @@ def question_name_problems(doc: OssieSemanticModel) -> list[str]:
     ``order_by`` would read instead. Names resolve case-insensitively. Two metrics of
     one scope are ``_duplicates``' to report."""
     groups: dict[str, dict[str | None, str]] = {}
+    spelled: dict[str, str] = {}  # the first spelling met of each name
     for name, m, d in all_metrics(doc):
+        spelled.setdefault(name.upper(), name)
         scope = d.name.upper() if d else None
         who = f"dataset {d.name!r} metric {m.name!r}" if d else f"the model's metric {m.name!r}"
         groups.setdefault(name.upper(), {}).setdefault(scope, who)
@@ -333,7 +335,7 @@ def question_name_problems(doc: OssieSemanticModel) -> list[str]:
         *rest, last = scopes.values()
         both = "both" if len(scopes) == 2 else "all"
         problems.append(
-            f"{', '.join(rest)} and {last} are {both} asked for as {key.lower()!r}; "
+            f"{', '.join(rest)} and {last} are {both} asked for as {spelled[key]!r}; "
             "names compare without case, so rename one"
         )
     return problems

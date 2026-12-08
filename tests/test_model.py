@@ -992,18 +992,23 @@ ONE_TO_MANY_SAID = (
 )
 # OneToOne means each 'from' row matches at most one 'to' row (spec, "Cardinality"), which is
 # the join made: what is missing is the key this executor reads it from.
+# 'lines' has a primary_key, so another key is what to declare: unique_keys.
 ONE_TO_ONE_SAID = (
     "the relationship declares cardinality OneToOne, which this executor joins as it joins "
-    "many-to-one, from a declared key: declare the primary_key or unique_keys of 'lines' "
+    "many-to-one, from a declared key: declare a unique_keys entry of 'lines' "
     "that to_columns cover"
 )
 
 
 @pytest.mark.parametrize(
-    ("cardinality", "said"), [("OneToMany", ONE_TO_MANY_SAID), ("OneToOne", ONE_TO_ONE_SAID)]
+    ("cardinality", "opening", "said"),
+    [
+        ("OneToMany", "is not many-to-one", ONE_TO_MANY_SAID),
+        ("OneToOne", "is not joined", ONE_TO_ONE_SAID),
+    ],
 )
 def test_a_refused_relationship_names_the_cardinality_it_declares(
-    tmp_path, cardinality, said, capsys
+    tmp_path, cardinality, opening, said, capsys
 ):
     p = write(tmp_path, _lines_model(cardinality))
     doc = load_model(p)
@@ -1011,8 +1016,42 @@ def test_a_refused_relationship_names_the_cardinality_it_declares(
     assert said in capsys.readouterr().err
     with pytest.raises(PlanError) as e:
         Planner(doc).sql(Query(("orders_n",), ("lines.line_id",)))
-    assert "'orders_to_lines' is not many-to-one" in str(e.value)
+    assert f"'orders_to_lines' {opening}" in str(e.value)
     assert said in str(e.value)
+
+
+def test_a_refused_one_to_one_relationship_is_not_called_not_many_to_one(tmp_path):
+    (problem,) = join_problems(load_model(write(tmp_path, _lines_model("OneToOne"))))
+    assert "many-to-one:" not in problem and "is not joined: to_columns" in problem
+
+
+@pytest.mark.parametrize(
+    ("keys", "advice"),
+    [
+        ({"primary_key": ["line_id"]}, "declare a unique_keys entry of 'lines'"),
+        ({"unique_keys": [["line_id"]]}, "declare the primary_key or unique_keys of 'lines'"),
+    ],
+)
+def test_a_one_to_one_relationship_is_told_the_key_that_is_missing(tmp_path, keys, advice):
+    data = _lines_model("OneToOne")
+    data["datasets"][1].pop("primary_key")
+    data["datasets"][1].update(keys)
+    (problem,) = join_problems(load_model(write(tmp_path, data)))
+    assert advice in problem
+
+
+@pytest.mark.parametrize(
+    "declared", [{"unique_keys": [["order_id"]]}, {"primary_key": ["order_id"]}]
+)
+def test_the_key_a_one_to_one_relationship_is_told_to_declare_makes_it_join(tmp_path, declared):
+    data = _lines_model("OneToOne")
+    # The advice for a dataset with a primary_key is unique_keys; without one, either.
+    if "primary_key" in declared:
+        data["datasets"][1].pop("primary_key")
+    data["datasets"][1].update(declared)
+    doc = load_model(write(tmp_path, data))
+    assert join_problems(doc) == []
+    assert "LEFT JOIN" in Planner(doc).sql(Query(("orders_n",), ("lines.line_id",)))
 
 
 def test_a_refused_one_to_one_relationship_does_not_say_it_joins_only_many_to_one(tmp_path):
@@ -1038,6 +1077,14 @@ def test_a_keyless_target_names_the_cardinality_too(tmp_path):
     (problem,) = join_problems(load_model(write(tmp_path, data)))
     assert problem.startswith("cannot prove relationship 'orders_to_lines' is many-to-one")
     assert "the relationship declares cardinality OneToMany, and this executor joins" in problem
+
+
+def test_a_keyless_target_of_a_one_to_one_relationship_is_not_called_many_to_one(tmp_path):
+    data = _lines_model("OneToOne")
+    data["datasets"][1].pop("primary_key")
+    (problem,) = join_problems(load_model(write(tmp_path, data)))
+    assert problem.startswith("cannot prove relationship 'orders_to_lines' can be joined: 'lines'")
+    assert "many-to-one" not in problem
 
 
 def test_a_one_to_one_relationship_on_a_key_joins(tmp_path):

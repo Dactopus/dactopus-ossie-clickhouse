@@ -395,14 +395,18 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
     (docs/decisions/many-to-one.md). OneToOne holds that join too, so it is told to
     declare the key, not that the join is many-to-one only."""
     keys = declared_keys(target)
+    one_to_one = r.cardinality == OssieCardinality.ONE_TO_ONE
+    # A OneToOne relationship was never said to be many-to-one: it is not joined.
     if not keys:
+        what = "can be joined" if one_to_one else "is many-to-one"
         problem = (
-            f"cannot prove relationship {r.name!r} is many-to-one: {target.name!r} declares "
+            f"cannot prove relationship {r.name!r} {what}: {target.name!r} declares "
             "no primary_key or unique_keys; declare the key its to_columns cover"
         )
     elif not covers_key(r.to_columns, target):
+        what = "is not joined" if one_to_one else "is not many-to-one"
         problem = (
-            f"relationship {r.name!r} is not many-to-one: to_columns "
+            f"relationship {r.name!r} {what}: to_columns "
             f"{r.to_columns} do not cover a primary or unique key of {target.name!r}"
         )
     else:
@@ -412,14 +416,16 @@ def join_problem(r: OssieRelationship, target: OssieDataset) -> str | None:
             f"; the relationship declares cardinality {r.cardinality.value}, and this executor "
             "joins a relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
         )
-    elif r.cardinality == OssieCardinality.ONE_TO_ONE and keys:
+    elif one_to_one and keys:
         # Spec, "Cardinality": OneToOne is ManyToOne and OneToMany at once, so each 'from'
         # row matches at most one 'to' row, which is the join made. A target without a
-        # key already got the way out.
+        # key already got the way out. A target with a primary_key cannot declare another:
+        # what it adds is a unique key.
+        declare = "a unique_keys entry" if target.primary_key else "the primary_key or unique_keys"
         problem += (
             f"; the relationship declares cardinality {r.cardinality.value}, which this "
-            "executor joins as it joins many-to-one, from a declared key: declare the "
-            f"primary_key or unique_keys of {target.name!r} that to_columns cover"
+            f"executor joins as it joins many-to-one, from a declared key: declare {declare} "
+            f"of {target.name!r} that to_columns cover"
         )
     return problem
 

@@ -13,7 +13,7 @@ from dactopus_ossie_clickhouse import SUPPORTED_VERSION, ModelError, load_model
 from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
-from dactopus_ossie_clickhouse.model import overrides, time_zone
+from dactopus_ossie_clickhouse.model import join_problems, overrides, time_zone
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tpcds.yaml"
@@ -843,6 +843,80 @@ def test_validate_reports_relationships_the_planner_refuses(tmp_path, tpcds, cap
     assert "'store_sales_to_item' is many-to-one: 'item' declares no primary_key" in err
     assert "'store_sales_to_store' is not many-to-one: to_columns ['s_store_sk']" in err
     assert "2 problem(s)" in err
+
+
+def _lines_model(cardinality: str | None) -> dict:
+    """``orders -> lines`` on ``orders.id = lines.order_id``: ``order_id`` is no key of
+    ``lines``, so the relationship is not many-to-one."""
+    rel = {
+        "name": "orders_to_lines",
+        "from": "orders",
+        "to": "lines",
+        "from_columns": ["id"],
+        "to_columns": ["order_id"],
+    }
+    if cardinality:
+        rel["cardinality"] = cardinality
+
+    def dataset(name, key, *fields):
+        return {
+            "name": name,
+            "source": f"db.{name}",
+            "primary_key": [key],
+            "fields": [{"name": f, "expression": {"sql": f}} for f in (key, *fields)],
+        }
+
+    return {
+        "version": SUPPORTED_VERSION,
+        "name": "lines",
+        "datasets": [dataset("orders", "id", "status"), dataset("lines", "line_id", "order_id")],
+        "relationships": [rel],
+        "metrics": [{"name": "orders_n", "expression": {"sql": "COUNT(orders.id)"}}],
+    }
+
+
+@pytest.mark.parametrize("cardinality", ["OneToMany", "OneToOne"])
+def test_a_refused_relationship_names_the_cardinality_it_declares(tmp_path, cardinality, capsys):
+    p = write(tmp_path, _lines_model(cardinality))
+    doc = load_model(p)
+    said = (
+        f"the relationship declares cardinality {cardinality}, and this executor joins a "
+        "relationship only from its 'from' dataset to its 'to' dataset as many-to-one"
+    )
+    assert main(["validate", str(p)]) == 1
+    assert said in capsys.readouterr().err
+    with pytest.raises(PlanError) as e:
+        Planner(doc).sql(Query(("orders_n",), ("lines.line_id",)))
+    assert "'orders_to_lines' is not many-to-one" in str(e.value)
+    assert said in str(e.value)
+
+
+@pytest.mark.parametrize("cardinality", [None, "ManyToOne"])
+def test_a_refused_many_to_one_relationship_says_what_it_always_did(tmp_path, cardinality, capsys):
+    p = write(tmp_path, _lines_model(cardinality))
+    assert main(["validate", str(p)]) == 1
+    err = capsys.readouterr().err
+    assert (
+        "error: relationship 'orders_to_lines' is not many-to-one: to_columns ['order_id'] "
+        "do not cover a primary or unique key of 'lines'\n"
+    ) in err
+    assert "cardinality" not in err
+
+
+def test_a_keyless_target_names_the_cardinality_too(tmp_path):
+    data = _lines_model("OneToMany")
+    data["datasets"][1].pop("primary_key")
+    (problem,) = join_problems(load_model(write(tmp_path, data)))
+    assert problem.startswith("cannot prove relationship 'orders_to_lines' is many-to-one")
+    assert "the relationship declares cardinality OneToMany, and this executor joins" in problem
+
+
+def test_a_one_to_one_relationship_on_a_key_joins(tmp_path):
+    data = _lines_model("OneToOne")
+    data["relationships"][0]["to_columns"] = ["line_id"]
+    doc = load_model(write(tmp_path, data))
+    assert join_problems(doc) == []
+    assert "LEFT JOIN" in Planner(doc).sql(Query(("orders_n",), ("lines.line_id",)))
 
 
 def test_cli_serve_without_mcp_extra(monkeypatch, capsys):

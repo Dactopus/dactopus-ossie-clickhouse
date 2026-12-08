@@ -601,9 +601,17 @@ _SLICE = (
 )
 # The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
 # "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
+# COUNT(DISTINCT *) counts distinct rows, which COUNT(*) never does, so it is told the
+# columns, and its CLICKHOUSE text runs as written. The server refuses every other star
+# as an expression (`SELECT * AS v`, COUNT(t.*)), so none is offered one.
 _STAR = (
     "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows; "
     "write COUNT(*), or name the columns"
+)
+_STAR_DISTINCT = (
+    "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows, repeats included; "
+    "COUNT(DISTINCT *) counts distinct rows: write COUNT(DISTINCT a, b, ...) with the "
+    "columns it stands for"
 )
 
 
@@ -628,6 +636,18 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
         f"{_SUBSCRIPT}arrayElement({subject}, {index.sql()}) for an Array or a Map x"
         f"{_clickhouse_tail(expression, clickhouse_text)}"
     )
+
+
+def _star_problem(star: exp.Star, expression: str, clickhouse_text: bool) -> str:
+    """The refusal of ``star``, a `*` that is not the argument of COUNT."""
+    column = star.parent if isinstance(star.parent, exp.Column) else star
+    distinct = column.parent
+    if isinstance(distinct, exp.Distinct) and isinstance(distinct.parent, exp.Count):
+        # Only the bare DISTINCT * is ClickHouse's own: t.* is not.
+        qualified = column is not star
+        tail = "" if qualified else _clickhouse_tail(expression, clickhouse_text)
+        return f"{_STAR_DISTINCT}{tail}"
+    return _STAR
 
 
 def _clickhouse_tail(expression: str, clickhouse_text: bool) -> str:
@@ -672,7 +692,7 @@ def _vendor_syntax(
         # are refused for the call, not for the star.
         counts = isinstance(star.parent, exp.Count) and star.arg_key == "this"
         if not counts and not (agg_call(star.parent) or metric_call(star.parent)):
-            return f"{_STAR}{tail}"
+            return _star_problem(star, expression, clickhouse_text)
     return None
 
 

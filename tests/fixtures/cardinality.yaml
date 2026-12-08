@@ -1,0 +1,89 @@
+# Test model after the compliance retail model of apache/ossie: orders, returns and
+# visits relate to customers, and customers_to_visits is declared from customers as
+# OneToMany, so a step crosses it from visits to customers. profiles relates to
+# customers one to one, a step each way. Created by tests/test_cardinality.py.
+version: "0.3.0.dev0"
+name: cardinality_model
+datasets:
+  - name: customers
+    source: ossie_cardinality.customers
+    primary_key: [customer_id]
+    fields:
+      - name: customer_id
+        expression: {sql: customer_id}
+      - name: region
+        expression: {sql: region}
+    metrics:
+      - name: customer_count
+        expression: {sql: COUNT(*)}
+  - name: orders
+    source: ossie_cardinality.orders
+    primary_key: [order_id]
+    fields:
+      - name: order_id
+        expression: {sql: order_id}
+      - name: customer_id
+        expression: {sql: customer_id}
+      - name: amount
+        expression: {sql: amount}
+    metrics:
+      - name: total_revenue
+        expression: {sql: SUM(amount)}
+  - name: returns
+    source: ossie_cardinality.returns
+    primary_key: [return_id]
+    fields:
+      - name: return_id
+        expression: {sql: return_id}
+      - name: customer_id
+        expression: {sql: customer_id}
+      - name: amount
+        expression: {sql: amount}
+    metrics:
+      - name: total_returns
+        expression: {sql: SUM(amount)}
+  - name: visits
+    source: ossie_cardinality.visits
+    primary_key: [visit_id]
+    fields:
+      - name: visit_id
+        expression: {sql: visit_id}
+      - name: customer_id
+        expression: {sql: customer_id}
+    metrics:
+      - name: visit_count
+        expression: {sql: COUNT(*)}
+  - name: profiles
+    source: ossie_cardinality.profiles
+    primary_key: [customer_id]
+    fields:
+      - name: customer_id
+        expression: {sql: customer_id}
+      - name: tier
+        expression: {sql: tier}
+    metrics:
+      - name: profile_count
+        expression: {sql: COUNT(*)}
+relationships:
+  - name: orders_to_customers
+    from: orders
+    to: customers
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+  - name: returns_to_customers
+    from: returns
+    to: customers
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+  - name: customers_to_visits
+    from: customers
+    to: visits
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+    cardinality: OneToMany
+  - name: customers_to_profiles
+    from: customers
+    to: profiles
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+    cardinality: OneToOne

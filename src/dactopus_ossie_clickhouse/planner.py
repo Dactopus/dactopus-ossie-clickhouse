@@ -1,7 +1,10 @@
 """Turn a semantic query (metrics, dimensions, filters) into one ClickHouse SELECT.
 
-Minimum planner: one root dataset plus many-to-one joins along the one path
-to each dataset the query touches. A row filter on a dataset that reaches the
+Minimum planner: one root dataset plus joins along the one path of steps to each
+dataset the query touches. A step crosses a relationship in the direction its declared
+cardinality gives (model.steps; ManyToOne from ``from`` to ``to`` when none is declared),
+so the planner reads steps and never a relationship's own direction
+(docs/decisions/many-to-one.md). A row filter on a dataset that reaches the
 root but that the root does not reach is a semi-join (IN), and so is one on a
 dataset that meets the root at a dataset both reach, or meets a fact another
 filter names. Metrics that no one
@@ -22,23 +25,24 @@ from sqlglot import exp
 from sqlglot.dialects.clickhouse import ClickHouse
 
 from dactopus_ossie_clickhouse._vendor.ossie import (
+    OssieCardinality,
     OssieDataset,
     OssieDataType,
     OssieExpression,
     OssieField,
     OssieMetric,
-    OssieRelationship,
     OssieSemanticModel,
 )
 from dactopus_ossie_clickhouse.model import (
     SOURCE_QUALIFIER,
     ModelError,
+    Step,
     all_metrics,
     covers_key,
     declared_keys,
-    join_problem,
     name_problems,
     reads_source,
+    steps,
     suggest,
     time_zone,
 )
@@ -604,8 +608,8 @@ class _Subtree:
     """What a root joins first and everything reachable from it along the planned
     joins, read once as a derived table (Planner._dedup)."""
 
-    first: OssieRelationship  # the root's relationship to the subtree's first dataset
-    rest: list[OssieRelationship]  # the other joins of the subtree, nearest first
+    first: Step  # the root's step to the subtree's first dataset
+    rest: list[Step]  # the other joins of the subtree, nearest first
     datasets: set[str]  # upper-cased names of all its datasets
 
 
@@ -780,7 +784,7 @@ def _check_rows(
         )
 
 
-def _ambiguous(start: str, target: str, paths: list[tuple[OssieRelationship, ...]]) -> str:
+def _ambiguous(start: str, target: str, paths: list[tuple[Step, ...]]) -> str:
     shown = " and ".join(
         " -> ".join(repr(r.name) for r in p)
         for p in sorted(paths, key=lambda p: (len(p), [r.name for r in p]))
@@ -827,10 +831,11 @@ class Planner:
             self._metrics[name.upper()] = m if ds is None else m.model_copy(update={"name": name})
             if ds is not None:
                 self._scopes[name.upper()] = ds
-        self._out: dict[str, list[OssieRelationship]] = {}
-        for r in self.model.relationships or []:
-            if r.to.upper() in self._datasets:
-                self._out.setdefault(r.from_dataset.upper(), []).append(r)
+        # The steps are built once, from the declared cardinalities (model.steps): the
+        # planner walks these and never reads a relationship's direction itself.
+        self._out: dict[str, list[Step]] = {}
+        for step in steps(self.model):
+            self._out.setdefault(step.start.upper(), []).append(step)
 
     # --- resolution ---------------------------------------------------------
 
@@ -1276,7 +1281,7 @@ class Planner:
         if len(datasets) < 2:
             return frozenset()
         try:
-            root = self._root(datasets).name.upper()
+            root = self._root(datasets, self._read_homes(node)).name.upper()
         except PlanError:
             return frozenset()
         parts: set[str] = set()
@@ -1294,6 +1299,16 @@ class Planner:
         visit(node)
         return frozenset(parts)
 
+    def _read_homes(self, tree: exp.Expression) -> set[str]:
+        """The datasets the arguments of the aggregates of ``tree`` read: whose rows it
+        aggregates, and so the roots _root may choose between."""
+        return {
+            self._datasets[t.upper()].name
+            for _, args, _ in _aggregate_reads(tree)
+            for t in args
+            if t.upper() in self._datasets
+        }
+
     def _one_row_per_dataset(self, root: str, name: str) -> bool:
         """Whether every relationship on the one path from ``root`` to ``name`` joins a
         dictionary on its key: no copies to keep apart, so nothing to carry."""
@@ -1305,7 +1320,8 @@ class Planner:
         if u.home:
             return u.home
         try:
-            return self._root({self.dataset(d).name for d in u.key}).name if u.key else None
+            key = {self.dataset(d).name for d in u.key}
+            return self._root(key, key).name if key else None
         except PlanError:
             return None
 
@@ -1349,14 +1365,18 @@ class Planner:
             )
         names = {d for _, args, filtered in reads for d in args | filtered}
         try:
-            whole = self._root({self.dataset(d).name for d in names}).name
+            whole = self._root({self.dataset(d).name for d in names}, self._read_homes(tree)).name
         except PlanError:
             return None
         out = []
         for agg, args, filtered in reads:
             own = {self.dataset(d).name for d in args | filtered if d}
             try:
-                home = self._root(own).name if own else whole
+                home = (
+                    self._root(own, {self.dataset(d).name for d in args if d}).name
+                    if own
+                    else whole
+                )
             except PlanError:
                 return None
             if home != whole:
@@ -1412,78 +1432,92 @@ class Planner:
 
     # --- joins --------------------------------------------------------------
 
-    def _outgoing(self, name: str) -> list[OssieRelationship]:
-        """Relationships from ``name`` to a dataset of the model."""
+    def _outgoing(self, name: str) -> list[Step]:
+        """The steps that start at ``name``."""
         return self._out.get(name.upper(), [])
 
-    def _paths(self, start: str, target: str) -> list[tuple[OssieRelationship, ...]]:
-        """Up to two acyclic paths of relationships from ``start`` to ``target``
+    def _paths(self, start: str, target: str) -> list[tuple[Step, ...]]:
+        """Up to two acyclic paths of steps from ``start`` to ``target``
         (apache/ossie#653 section 4: no dataset twice); a second one already makes the
         join ambiguous."""
-        found: list[tuple[OssieRelationship, ...]] = []
+        found: list[tuple[Step, ...]] = []
 
-        def walk(at: str, path: tuple[OssieRelationship, ...], seen: frozenset[str]) -> None:
+        def walk(at: str, path: tuple[Step, ...], seen: frozenset[str]) -> None:
             if at == target.upper():
                 found.append(path)
                 return
-            for r in self._outgoing(at):
-                if len(found) < 2 and r.to.upper() not in seen:
-                    walk(r.to.upper(), (*path, r), seen | {r.to.upper()})
+            for step in self._outgoing(at):
+                end = step.end.upper()
+                if len(found) < 2 and end not in seen:
+                    walk(end, (*path, step), seen | {end})
 
         walk(start.upper(), (), frozenset({start.upper()}))
         return found
 
-    def _joins(self, root: OssieDataset, used: set[str]) -> list[OssieRelationship]:
-        """The relationships that join each used dataset to ``root``, nearest first.
+    def _joins(self, root: OssieDataset, used: set[str]) -> list[Step]:
+        """The steps that join each used dataset to ``root``, nearest first.
 
-        apache/ossie#653 section 4: the one path of many-to-one relationships to each
-        dataset, ambiguous when there are two. Datasets on a path that the query
-        does not name are joined too (section 5.4, the join tree)."""
-        depth: dict[str, tuple[int, OssieRelationship]] = {}
+        apache/ossie#653 section 4: the one path of steps to each dataset, ambiguous
+        when there are two. Datasets on a path that the query does not name are
+        joined too (section 5.4, the join tree)."""
+        depth: dict[tuple[str, str], tuple[int, Step]] = {}
         for name in sorted(used - {root.name}):
             paths = self._paths(root.name, name)
             if len(paths) > 1:
                 raise PlanError(_ambiguous(root.name, name, paths))
-            for i, r in enumerate(paths[0]):  # _root chose a dataset that reaches every other
-                depth[r.name] = (i, r)
-        joins = [r for _, r in sorted(depth.values(), key=lambda d: (d[0], d[1].name))]
-        for r in joins:
-            problem = join_problem(r, self.dataset(r.to))
-            if problem:
-                raise PlanError(problem)
+            for i, step in enumerate(paths[0]):  # _root chose a dataset that reaches every other
+                depth[(step.name, step.start.upper())] = (i, step)
+        ordered = sorted(depth.values(), key=lambda d: (d[0], d[1].name, d[1].start))
+        joins = [step for _, step in ordered]
+        for step in joins:
+            if step.problem:
+                raise PlanError(step.problem)
         return joins
 
     def _one_to_one(self, root: str) -> set[str]:
-        """Datasets joined from ``root`` through relationships each on a key of its
-        from side, the only one between the two: none of their rows repeats."""
+        """Datasets joined from ``root`` through steps each on a key of its start
+        side, the only one between the two: none of their rows repeats."""
         out: set[str] = set()
         todo = [self.dataset(root)]
         while todo:
             ds = todo.pop()
-            found: dict[str, list[OssieRelationship]] = {}
-            for r in self._outgoing(ds.name):
-                found.setdefault(r.to.upper(), []).append(r)
-            for to, rs in found.items():
-                target = self._datasets[to]
-                if len(rs) == 1 and covers_key(rs[0].from_columns, ds) and target.name not in out:
+            found: dict[str, list[Step]] = {}
+            for step in self._outgoing(ds.name):
+                found.setdefault(step.end.upper(), []).append(step)
+            for end, to_end in found.items():
+                target = self._datasets[end]
+                covered = covers_key(to_end[0].start_columns, ds)
+                if len(to_end) == 1 and covered and target.name not in out:
                     if target.name.upper() != root.upper():
                         out.add(target.name)
                         todo.append(target)
         return out
 
     def _reachable(self, name: str) -> set[str]:
-        """Datasets ``name`` reaches from the many side to the one side, itself included."""
+        """Datasets ``name`` reaches by steps, itself included."""
         seen, todo = {name.upper()}, [name.upper()]
         while todo:
-            for r in self._outgoing(todo.pop()):
-                if r.to.upper() not in seen:
-                    seen.add(r.to.upper())
-                    todo.append(r.to.upper())
+            for step in self._outgoing(todo.pop()):
+                if step.end.upper() not in seen:
+                    seen.add(step.end.upper())
+                    todo.append(step.end.upper())
         return {self._datasets[n].name for n in seen}
 
-    def _root(self, used: set[str]) -> OssieDataset:
-        """The used dataset that reaches every other one through many-to-one relationships."""
+    def _root(self, used: set[str], homes: set[str] | frozenset[str] = frozenset()) -> OssieDataset:
+        """The used dataset that reaches every other one by steps. Where several do and
+        every pair of them is joined by OneToOne relationships alone, the rows a question
+        aggregates decide: a metric's home dataset is the root (apache/ossie#653
+        section 5.4), and ``homes`` are the datasets whose rows the question aggregates.
+        A question of dimensions alone has several anchors, which the spec refuses as
+        ambiguous (section 5.6). So does one whose metrics have more than one home among
+        them; _stitch answers those one home at a time. Candidates that reach each other
+        otherwise (two ManyToOne relationships between a pair, a cycle) stay ambiguous,
+        as they were before ``cardinality`` was read."""
         candidates = [self.dataset(n) for n in sorted(used) if used <= self._reachable(n)]
+        if len(candidates) > 1 and self._same_rows(candidates):
+            chosen = [c for c in candidates if c.name in homes]
+            if len(chosen) == 1:
+                return chosen[0]
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
@@ -1491,7 +1525,31 @@ class Planner:
                 f"datasets {sorted(used)} are not joined through many-to-one relationships "
                 "from one root"
             )
-        raise PlanError(f"ambiguous root dataset among {[c.name for c in candidates]}")
+        raise PlanError(
+            f"ambiguous root dataset among {[c.name for c in candidates]}"
+            + (
+                ": each reaches the others through OneToOne relationships, and nothing says "
+                "whose rows to start from; ask for a metric of the dataset to start from"
+                if self._same_rows(candidates)
+                else ""
+            )
+        )
+
+    def _same_rows(self, candidates: list[OssieDataset]) -> bool:
+        """Whether every one of ``candidates`` reaches the others by the steps of OneToOne
+        relationships alone: their rows match one to one, so a question may start from
+        either."""
+        for c in candidates:
+            seen, todo = {c.name.upper()}, [c.name.upper()]
+            while todo:
+                for step in self._outgoing(todo.pop()):
+                    end = step.end.upper()
+                    if end not in seen and step.cardinality == OssieCardinality.ONE_TO_ONE:
+                        seen.add(end)
+                        todo.append(end)
+            if not all(o.name.upper() in seen for o in candidates):
+                return False
+        return True
 
     # --- assembly -----------------------------------------------------------
 
@@ -1872,7 +1930,7 @@ class Planner:
         root = None
         if used:
             try:
-                root = self._root(used)
+                root = self._root(used, {d for _, inputs in checked for d in _homes(inputs)})
                 one_to_one = self._one_to_one(root.name)
                 for label, inputs in checked:
                     _check_rows(label, inputs, root.name, touched, one_to_one)
@@ -1954,14 +2012,14 @@ class Planner:
         return self._join_all(sel, joins)
 
     def _join_all(
-        self, sel: exp.Select, joins: list[OssieRelationship]
+        self, sel: exp.Select, joins: list[Step]
     ) -> tuple[exp.Select, dict[str, exp.Expression]]:
         """``sel`` with a LEFT JOIN along each of ``joins``, nearest first; see _from."""
         dict_keys: dict[str, exp.Expression] = {}
-        joined_from = {r.from_dataset.upper() for r in joins}
+        joined_from = {r.start.upper() for r in joins}
         for r in joins:
-            source, target = self.dataset(r.from_dataset), self.dataset(r.to)
-            froms, tos = self._keys(source, r.from_columns), self._keys(target, r.to_columns)
+            source, target = self.dataset(r.start), self.dataset(r.end)
+            froms, tos = self._keys(source, r.start_columns), self._keys(target, r.end_columns)
             if self._is_dictionary_key(target, tos) and target.name.upper() not in joined_from:
                 dict_keys[target.name] = froms[0]  # nothing joins on from it
                 continue
@@ -1981,16 +2039,16 @@ class Planner:
             and tos[0].name.upper() == info.dictionary_key.upper()
         )
 
-    def _one_row_per_key(self, r: OssieRelationship) -> bool:
+    def _one_row_per_key(self, r: Step) -> bool:
         """Whether a dictionary holds one row for each key ``r`` joins on: the key is the
         dictionary's, or a superset of it."""
-        target = self.dataset(r.to)
+        target = self.dataset(r.end)
         info = (self.catalog or {}).get(target.name)
         if not (info and info.dictionary_key):
             return False
         return any(
             isinstance(t, exp.Column) and t.name.upper() == info.dictionary_key.upper()
-            for t in self._keys(target, r.to_columns)
+            for t in self._keys(target, r.end_columns)
         )
 
     # --- repeated keys on the one side ----------------------------------------
@@ -2004,35 +2062,29 @@ class Planner:
             for agg in tree.find_all(exp.AggFunc)
         )
 
-    def _subtrees(
-        self, root: OssieDataset, joins: list[OssieRelationship], found: list[_Subtree]
-    ) -> list[OssieRelationship]:
-        """Split ``joins`` by the first relationship from ``root`` they go through. A
+    def _subtrees(self, root: OssieDataset, joins: list[Step], found: list[_Subtree]) -> list[Step]:
+        """Split ``joins`` by the first step from ``root`` they go through. A
         group whose every key is a dictionary's one key is left as it is and returned
         (the dictionary has one row for each key); the rest are appended to ``found``.
 
         ClickHouse does not enforce the uniqueness of a key the model declares, so a
         dataset on the one side can hold a key twice, and a plain LEFT JOIN would
         count the root row once for each (docs/decisions/key-stored-twice.md)."""
-        first_of: dict[str, OssieRelationship] = {}
-        groups: dict[str, list[OssieRelationship]] = {}
+        first_of: dict[str, Step] = {}
+        groups: dict[tuple[str, str], list[Step]] = {}
         for r in joins:
-            head = (
-                r
-                if r.from_dataset.upper() == root.name.upper()
-                else first_of.get(r.from_dataset.upper())
-            )
+            head = r if r.start.upper() == root.name.upper() else first_of.get(r.start.upper())
             if head is None:  # joins that do not start at the root: leave as they are
                 return joins
-            first_of[r.to.upper()] = head
-            groups.setdefault(head.name, []).append(r)
-        plain: list[OssieRelationship] = []
+            first_of[r.end.upper()] = head
+            groups.setdefault((head.name, head.start.upper()), []).append(r)
+        plain: list[Step] = []
         for group in groups.values():
             unique = all(self._one_row_per_key(r) for r in group)
             if unique:
                 plain += group
             else:
-                found.append(_Subtree(group[0], group[1:], {r.to.upper() for r in group}))
+                found.append(_Subtree(group[0], group[1:], {r.end.upper() for r in group}))
         return sorted(plain, key=joins.index)
 
     def _dedup(self, sel: exp.Select, root: OssieDataset, subtrees: list[_Subtree]) -> exp.Select:
@@ -2089,7 +2141,7 @@ class Planner:
             name = values[i].setdefault(
                 node.sql("clickhouse"), (f"__e{len(values[i]) + 1}", node.copy())
             )[0]
-            table = self.dataset(subtrees[i].first.to).name
+            table = self.dataset(subtrees[i].first.end).name
             if isinstance(node, exp.Column):
                 # A root row that matched nothing gets what a plain LEFT JOIN gives it:
                 # NULL, or the default of a type that cannot be NULL.
@@ -2106,8 +2158,8 @@ class Planner:
 
         sel = sel.transform(carry)
         for i, s in enumerate(subtrees):
-            target = self.dataset(s.first.to)
-            keys = self._keys(target, s.first.to_columns)
+            target = self.dataset(s.first.end)
+            keys = self._keys(target, s.first.end_columns)
             cols = [k.as_(f"__k{j}") for j, k in enumerate(keys)]
             cols += [e.as_(name) for name, e in values[i].values()]
             if matched[i]:
@@ -2116,7 +2168,7 @@ class Planner:
             inner, dict_keys = self._join_all(inner, s.rest)
             if dict_keys:
                 inner = inner.transform(lambda n, d=dict_keys: self._dict_get(n, d))
-            froms = self._keys(root, s.first.from_columns)
+            froms = self._keys(root, s.first.start_columns)
             on = exp.and_(
                 *(
                     exp.EQ(this=a, expression=exp.column(f"__k{j}", table=target.name))
@@ -2141,7 +2193,7 @@ class Planner:
             if found is None:
                 continue
             i, shown, condition = found
-            side = self.dataset(subtrees[i].first.to).name
+            side = self.dataset(subtrees[i].first.end).name
             where = "one condition" if condition else "the argument of"
             head = (
                 f"{label} reads {side} and another dataset in {where} {shown.sql()}, and "
@@ -2211,8 +2263,9 @@ class Planner:
         core = {label: ds for label, ds in touched.items() if label not in rows}
         if not set().union(*core.values()):
             return None
+        homes = {d for _, inputs in checked for d in _homes(inputs)}
         try:
-            root = self._root(set().union(*core.values()))
+            root = self._root(set().union(*core.values()), homes)
             one_to_one = self._one_to_one(root.name)
             for label, inputs in checked:
                 _check_rows(label, inputs, root.name, core, one_to_one)
@@ -2224,7 +2277,7 @@ class Planner:
         if not far:
             return None
         # A dataset both ways from the root is refused as ambiguous, as before.
-        self._root(set().union(*core.values(), *(touched[label] for label in joined)))
+        self._root(set().union(*core.values(), *(touched[label] for label in joined)), homes)
         for label in far:
             if mixed := " and ".join(sorted(touched[label] & near)):
                 other = " and ".join(sorted(touched[label] - near))
@@ -2372,7 +2425,7 @@ class Planner:
         """Whether the one path from ``start`` to each of ``targets`` reads ``via``."""
         for t in targets:
             paths = self._paths(start, t)
-            if len(paths) != 1 or via not in {self.dataset(r.to).name for r in paths[0]}:
+            if len(paths) != 1 or via not in {self.dataset(r.end).name for r in paths[0]}:
                 return False
         return True
 
@@ -2418,7 +2471,7 @@ class Planner:
                 meets = self._meets(m, reach)
                 ok = ok and len(meets) == 1 and self._one_way(m, self.dataset(d.name), meets[0])
             if ok:
-                examples[d.name] = f"{d.name}.{paths[0][0].from_columns[0]} IS NOT NULL"
+                examples[d.name] = f"{d.name}.{paths[0][0].start_columns[0]} IS NOT NULL"
         return examples
 
     def _one_way(self, m: str, at: OssieDataset, shared: OssieDataset | str) -> bool:
@@ -2438,7 +2491,7 @@ class Planner:
         seen, todo = {start.upper()}, [start]
         while todo:
             for r in self._outgoing(todo.pop()):
-                to = self.dataset(r.to).name
+                to = self.dataset(r.end).name
                 if to in near:
                     found.add(to)
                 elif to.upper() not in seen:
@@ -2456,16 +2509,16 @@ class Planner:
         returned, so it is refused rather than read that way (#69)."""
         for path in self._paths(m, shared.name):  # two are refused as ambiguous later
             for r in path:
-                at = self.dataset(r.from_dataset)
-                cols = {c.upper() for c in r.from_columns}
+                at = self.dataset(r.start)
+                cols = {c.upper() for c in r.start_columns}
                 if not any(cols <= {c.upper() for c in k} for k in declared_keys(at)):
-                    columns = ", ".join(r.from_columns)
+                    columns = ", ".join(r.start_columns)
                     return (
                         f"reads {m}, which meets {root.name} only at {shared.name}, and no key "
                         f"of {at.name} holds {columns}: its rows may be facts of their own "
-                        f"rather than properties of a {r.to} row, so {root.name} filtered by "
+                        f"rather than properties of a {r.end} row, so {root.name} filtered by "
                         f"them could mean other rows. Relate {m} to {root.name}, or, if each "
-                        f"{at.name} row describes its {r.to} row, declare a key of {at.name} "
+                        f"{at.name} row describes its {r.end} row, declare a key of {at.name} "
                         f"that includes {columns}"
                     )
         return None
@@ -2482,11 +2535,11 @@ class Planner:
             raise PlanError(_ambiguous(root.name, shared.name, paths))
         cond = on_shared
         for r in reversed(paths[0]):
-            to = self.dataset(r.to)
-            if problem := join_problem(r, to):
-                raise PlanError(problem)
-            sub = exp.select(*self._keys(to, r.to_columns)).from_(self._table(to)).where(cond)
-            cond = _in(self._keys(self.dataset(r.from_dataset), r.from_columns), sub)
+            to = self.dataset(r.end)
+            if r.problem:
+                raise PlanError(r.problem)
+            sub = exp.select(*self._keys(to, r.end_columns)).from_(self._table(to)).where(cond)
+            cond = _in(self._keys(self.dataset(r.start), r.start_columns), sub)
         return cond
 
     def _semi_join(
@@ -2505,10 +2558,10 @@ class Planner:
             raise PlanError(_ambiguous(m.name, root.name, paths))
         path = paths[0]
         for r in path:
-            if problem := join_problem(r, self.dataset(r.to)):
-                raise PlanError(problem)
+            if r.problem:
+                raise PlanError(r.problem)
         first = path[0]
-        sub = exp.select(*self._keys(m, first.from_columns))
+        sub = exp.select(*self._keys(m, first.start_columns))
         sub, dict_keys = self._from(sub, m, used)
         if filters:
             sub = sub.where(exp.and_(*filters))
@@ -2517,13 +2570,13 @@ class Planner:
         if extra:  # after the transform: their subqueries read datasets of their own
             sub = sub.where(exp.and_(*extra))
         for before, r in zip(path, path[1:], strict=False):
-            at = self.dataset(r.from_dataset)
+            at = self.dataset(r.start)
             sub = (
-                exp.select(*self._keys(at, r.from_columns))
+                exp.select(*self._keys(at, r.start_columns))
                 .from_(self._table(at))
-                .where(_in(self._keys(at, before.to_columns), sub))
+                .where(_in(self._keys(at, before.end_columns), sub))
             )
-        return _in(self._keys(root, path[-1].to_columns), sub)
+        return _in(self._keys(root, path[-1].end_columns), sub)
 
     def _written_aggregates(self, f: str) -> list[OssieMetric]:
         """Refuse a filter that writes aggregates the way a split or a mixed metric
@@ -2651,7 +2704,7 @@ class Planner:
                     if c.table.upper() in self._datasets
                 }
                 try:
-                    home = self._root(read).name if read else None
+                    home = self._root(read, self._read_homes(comp)).name if read else None
                 except PlanError:
                     home = None
                 if home is None or roots != {home}:
@@ -2935,14 +2988,14 @@ class Planner:
         for r in homes:
             if target not in self._reachable(r):
                 continue
-            link = [rel for rel in self._outgoing(r) if rel.to.upper() == u.home.upper()]
-            if len(link) != 1 or len(link[0].from_columns) != 1:
+            link = [rel for rel in self._outgoing(r) if rel.end.upper() == u.home.upper()]
+            if len(link) != 1 or len(link[0].start_columns) != 1:
                 continue
-            keys = self._keys(self.dataset(u.home), link[0].to_columns)
+            keys = self._keys(self.dataset(u.home), link[0].end_columns)
             if len(keys) == 1 and keys[0].sql() == counted:
                 return (
                     f" To ask for it by {target}, define a metric of dataset {r}, such as "
-                    f"COUNT(DISTINCT {link[0].from_columns[0]}): it counts the {u.home} rows "
+                    f"COUNT(DISTINCT {link[0].start_columns[0]}): it counts the {u.home} rows "
                     f"that {r} rows reference."
                 )
         return ""

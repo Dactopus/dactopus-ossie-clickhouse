@@ -350,6 +350,20 @@ def test_a_model_metric_against_a_datasets_metric_with_a_dot(tmp_path):
     ]
 
 
+def test_a_model_metric_against_a_datasets_field_with_a_dot(tmp_path):
+    # The model's metric 'a.b' and dataset a's field 'b' are both 'a.b': a filter or an
+    # order_by on 'a.b' would read the field.
+    data = dotted("m", "z", "y", model_metric="A.ID")
+    assert problems_of(tmp_path, data) == [
+        "the model's metric 'A.ID' and dataset 'a' field 'id' are both asked for as 'a.id'; "
+        "names compare without case, so rename one"
+    ]
+
+
+def test_a_model_metric_beside_a_field_of_another_name_loads(tmp_path):
+    load_model(write(tmp_path, dotted("m", "z", "y", model_metric="a.total")))
+
+
 def test_a_question_name_collision_ignores_case(tmp_path):
     assert problems_of(tmp_path, dotted("B.c", "A.b", "C")) == [
         "dataset 'a' metric 'B.c' and dataset 'A.b' metric 'C' are both asked for as 'a.b.c'; "

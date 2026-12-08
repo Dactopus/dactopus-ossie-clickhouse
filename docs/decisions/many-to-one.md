@@ -44,11 +44,14 @@ beyond Layer 3 ([Answers beyond Layer 3](beyond-layer-3.md)) stay, and
 answer.
 
 Two datasets joined by `OneToOne` each reach the other. The root of a
-question with a metric is the metric's dataset (section 5.4); with metrics
-of both, each is answered from its own dataset and the rows are merged
-([Stitch metrics of several facts](stitching.md)). A question of dimensions
-of both and no metric has two anchors, which section 5.6 refuses as
-ambiguous, and the planner refuses it. The metric's dataset is chosen over
+question with a metric is the dataset its aggregates take arguments from
+(section 5.4); a `FILTER` that reads the other dataset does not count
+(section 5.2). With metrics of both, each is answered from its own dataset
+and the rows are merged ([Stitch metrics of several facts](stitching.md)).
+A question with no metric is rooted at the dataset of its dimension
+(section 5.6: a filter does not affect the anchor), and one with dimensions
+of both has two anchors, which section 5.6 refuses as ambiguous, and the
+planner refuses it. The home or the anchor is chosen over
 the other only between datasets joined by `OneToOne` alone: two
 relationships of `ManyToOne` between the same pair, or a cycle, stay
 ambiguous as they were before `cardinality` was read.

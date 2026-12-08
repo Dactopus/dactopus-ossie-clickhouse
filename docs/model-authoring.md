@@ -82,8 +82,10 @@ visits by customer region reads `visits` as the root with a `LEFT JOIN` to
 `customers` by a field of `visits` is answered as before, over a spine
 ([A metric of the one side by the many side](decisions/one-side-by-many-side.md)).
 Of two datasets joined by `OneToOne`, a question with a metric starts from
-the metric's dataset; a question of dimensions of both and no metric is
-refused as ambiguous.
+the dataset its aggregates take arguments from (a `FILTER` that reads the
+other one does not count); a question with no metric starts from the
+dataset of its dimension, and one with dimensions of both is refused as
+ambiguous.
 
 The planner trusts the declared key; ClickHouse does not enforce
 uniqueness. In a multi-tenant schema an id is often unique only within a

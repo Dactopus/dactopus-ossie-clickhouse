@@ -584,6 +584,12 @@ _CLICKHOUSE_TEXT = "put the expression in a CLICKHOUSE text, which is ClickHouse
 _CAST = "'::' casts are not part of Ossie SQL; write CAST(x AS type)"
 _BRACE = "'{...}' literals are not part of Ossie SQL; write map(key, value) for a map"
 _LITERAL = "'[...]' array literals are not part of Ossie SQL; write array(1, 2)"
+# Right of IN the elements are the set, and `x IN array(1, 2)` is refused (IN needs at
+# least one value): the list in parentheses is the form, and reads the elements alike.
+_IN_LITERAL = (
+    "'[...]' array literals are not part of Ossie SQL; right of IN write the values "
+    "in parentheses: x IN (1, 2)"
+)
 # `x[i]` with an integer index was read from 0 in Ossie SQL and sent as x[i + 1]
 # (docs/decisions/clickhouse-dialect.md), so arrayElement(x, i), which counts from 1,
 # would return the element before the one x[i] did. An index of any other type was sent
@@ -644,12 +650,15 @@ def _vendor_syntax(
         tokens = OssieSQL().tokenize(expression)
     except sqlglot.errors.SqlglotError:
         tokens = []
-    for token in tokens:
+    for i, token in enumerate(tokens):
         if token.token_type == TokenType.DCOLON:
             return _CAST
         if token.token_type == TokenType.L_BRACE:
             return _BRACE
         if token.token_type == TokenType.L_BRACKET:
+            before = [t.token_type for t in tokens[max(i - 2, 0) : i]]
+            if before[-1:] == [TokenType.IN] or before == [TokenType.IN, TokenType.ARRAY]:
+                return f"{_IN_LITERAL}{_clickhouse_tail(expression, clickhouse_text)}"
             # The tree says what `[` is, not the token before it (`date[1]` is a subscript).
             node = tree.find(exp.Bracket, exp.Array, bfs=False)
             if isinstance(node, exp.Bracket) and node.expressions:

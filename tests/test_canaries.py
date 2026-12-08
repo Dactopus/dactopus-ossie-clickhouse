@@ -133,6 +133,9 @@ VENDOR_SYNTAX_TREES = [
     ("ARRAY[1, 2]", exp.Array, None),
     ("{'a': 1}", exp.Struct, None),
     ("x[1]", exp.Bracket, None),
+    ("date[1]", exp.Bracket, None),
+    ("CASE WHEN a THEN b END[1]", exp.Bracket, None),
+    ("x[1:2]", exp.Bracket, None),
     ("x LIKE 'a!%' ESCAPE '!'", exp.Escape, None),
     ("*", exp.Star, None),
     ("t.*", exp.Column, None),
@@ -157,6 +160,28 @@ def test_sqlglot_parses_vendor_syntax_ossie_sql_lacks(text, node, same_as):
             f"SQLGlot {sqlglot.__version__} no longer reads {text!r} as {same_as!r}: "
             "_vendor_syntax in translate.py may read the tree instead of the tokens"
         )
+
+
+# What a subscript was sent as before Ossie SQL refused it (docs/decisions/clickhouse-dialect.md):
+# an index SQLGlot types as an integer, a constant expression included, plus 1; any other
+# index as written. _subscript_problem in translate.py advises what the first returned, from
+# the same apply_index_offset the generator calls.
+SUBSCRIPT_SENT = [
+    ("x[1]", "x[2]"),
+    ("x[-1]", "x[0]"),
+    ("x[1 + 1]", "x[3]"),
+    ("x[n]", "x[n]"),
+    ("x[n + 1]", "x[n + 1]"),
+    ("m['color']", "m['color']"),
+]
+
+
+@pytest.mark.parametrize(("text", "sent"), SUBSCRIPT_SENT)
+def test_sqlglot_offsets_an_integer_index_and_no_other(text, sent):
+    assert sqlglot.transpile(text, write="clickhouse") == [sent], (
+        f"SQLGlot {sqlglot.__version__} sends {text!r} otherwise: check _subscript_problem "
+        "in translate.py and the subscript item of UPGRADING.md"
+    )
 
 
 def test_sqlglot_reads_count_star_as_a_count_of_a_star():

@@ -579,35 +579,57 @@ def _shape_problem(node: exp.Expression) -> str | None:
 _CLICKHOUSE_TEXT = "put the expression in a CLICKHOUSE text, which is ClickHouse's own"
 # Each message names a form that is accepted where it says to put it (test_translate.py
 # runs them): a CLICKHOUSE text is offered only for a form clickhouse_problem accepts.
-# `{...}` is not one (the server refuses `{'a': 1}` too), and `x[i]` is not (ClickHouse's
-# index counts from 1, so clickhouse_problem asks for arrayElement there).
+# `{...}` is not one (the server refuses `{'a': 1}` too), and `x[i]` is not where SQLGlot
+# offsets the index (ClickHouse's counts from 1, so clickhouse_problem asks for arrayElement).
 _CAST = "'::' casts are not part of Ossie SQL; write CAST(x AS type)"
 _BRACE = "'{...}' literals are not part of Ossie SQL; write map(key, value) for a map"
 _LITERAL = "'[...]' array literals are not part of Ossie SQL; write array(1, 2)"
-# `x[i]` was read from 0 in Ossie SQL and sent as x[i + 1]
+# `x[i]` with an integer index was read from 0 in Ossie SQL and sent as x[i + 1]
 # (docs/decisions/clickhouse-dialect.md), so arrayElement(x, i), which counts from 1,
-# would return the element before the one x[i] did.
-_SUBSCRIPT = (
-    "'x[i]' subscripts are not part of Ossie SQL; write arrayElement(x, i + 1) for an array x "
-    "(x[i] counted from 0 here, arrayElement counts from 1)"
+# would return the element before the one x[i] did. An index of any other type was sent
+# as written, where arrayElement(x, i) reads it alike, for an Array and for a Map.
+_SUBSCRIPT = "'x[i]' subscripts are not part of Ossie SQL; write "
+_SLICE = (
+    "'x[a:b]' slices are not part of Ossie SQL; write arraySlice(x, offset, length), "
+    "whose offset counts from 1"
 )
-# The tokens a subscript follows: the end of an expression. Any other token before `[`
-# (an operator, `(`, `,`, IN, ARRAY) starts an array literal.
-_ENDS_EXPRESSION = {
-    TokenType.VAR,
-    TokenType.IDENTIFIER,
-    TokenType.STRING,
-    TokenType.NUMBER,
-    TokenType.R_PAREN,
-    TokenType.R_BRACKET,
-    TokenType.R_BRACE,
-}
 # The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
 # "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
 _STAR = (
     "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows; "
     "write COUNT(*), or name the columns"
 )
+
+
+def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: bool) -> str:
+    """The refusal of ``bracket``, a subscript, with the form to write instead."""
+    if isinstance(bracket.expressions[0], exp.Slice):
+        return _SLICE
+    # Only a column is named: SQLGlot's text of another subject (F(x) for f(x)) is not the
+    # one written, and a literal in it would be refused again.
+    subject = bracket.this.sql() if isinstance(bracket.this, exp.Column) else "x"
+    index = bracket.expressions[0]
+    # The index SQLGlot sent: it counts from 0 here and from 1 in ClickHouse, and offsets
+    # an index it types as an integer (1, -1, 1 + 1), not any other (a column, a string).
+    copy = bracket.copy()
+    shifted = exp.apply_index_offset(copy.this, copy.expressions, 1)[0]
+    if shifted != copy.expressions[0]:
+        return (
+            f"{_SUBSCRIPT}arrayElement({subject}, {shifted.sql()}): an integer index counts "
+            f"from 0 in x[i] here, and arrayElement counts from 1, so x[1] is arrayElement(x, 2)"
+        )
+    return (
+        f"{_SUBSCRIPT}arrayElement({subject}, {index.sql()}) for an Array or a Map x"
+        f"{_clickhouse_tail(expression, clickhouse_text)}"
+    )
+
+
+def _clickhouse_tail(expression: str, clickhouse_text: bool) -> str:
+    """What to add to a refusal when the whole ``expression``, put in a CLICKHOUSE text,
+    is accepted as written (clickhouse_problem)."""
+    if clickhouse_text and clickhouse_problem(expression) is None:
+        return f", or {_CLICKHOUSE_TEXT}"
+    return ""
 
 
 def _vendor_syntax(
@@ -622,14 +644,16 @@ def _vendor_syntax(
         tokens = OssieSQL().tokenize(expression)
     except sqlglot.errors.SqlglotError:
         tokens = []
-    for i, token in enumerate(tokens):
+    for token in tokens:
         if token.token_type == TokenType.DCOLON:
             return _CAST
         if token.token_type == TokenType.L_BRACE:
             return _BRACE
         if token.token_type == TokenType.L_BRACKET:
-            if i and tokens[i - 1].token_type in _ENDS_EXPRESSION:
-                return _SUBSCRIPT
+            # The tree says what `[` is, not the token before it (`date[1]` is a subscript).
+            node = tree.find(exp.Bracket, exp.Array, bfs=False)
+            if isinstance(node, exp.Bracket) and node.expressions:
+                return _subscript_problem(node, expression, clickhouse_text)
             return f"{_LITERAL}{tail}"
     if tree.find(exp.Escape):
         escape = f"; {_CLICKHOUSE_TEXT}" if clickhouse_text else ""

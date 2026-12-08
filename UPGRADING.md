@@ -32,7 +32,8 @@ upgrade.
   new key.
 - Rewrite what Ossie SQL no longer reads, because the spec's grammar has
   none of it ([apache/ossie#841](https://github.com/apache/ossie/pull/841)),
-  in a field, a metric or a question:
+  in a field, a metric or a question, and in an `ANSI_SQL` text, which this
+  executor reads as Ossie SQL:
   - `x::type` as `CAST(x AS type)`.
   - `ARRAY[1, 2]` and `[1, 2]` as `array(1, 2)`, and `x IN [1, 2]` as
     `x IN (1, 2)`.
@@ -80,7 +81,9 @@ upgrade.
   be `a.b.c`, and the later one silently replaced the other; the model's
   metric `a.b` and dataset `a`'s field `b` are both `a.b`, and a filter or
   an `order_by` on `a.b` read the field. Such a model no longer loads, and
-  the message names both.
+  the message names both; `Executor` and `Planner` refuse one built in
+  Python with `model_validate` the same way, as they do two names that
+  differ only in case.
 - Fix a model that Ossie 0.3's stricter schema refuses, if it loaded
   before: a key that names a field twice (`primary_key: [id, id]`) and a
   `nonportable_extensions` `data` value that JSON cannot represent, such

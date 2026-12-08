@@ -239,6 +239,12 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
         ]
         for which, key in keys:
             problems += [f"dataset {d.name!r}: {which} {p}" for p in _unknown_fields(key, d)]
+            # Spec, "Datasets": a key names each field once; the SDK compares as written.
+            problems += [
+                f"dataset {d.name!r}: {which} names field {n!r} more than once "
+                "(names compare without case)"
+                for n in _repeats(key)
+            ]
 
     for m in doc.metrics or []:
         problems += _dialect_check(f"metric {m.name!r}", m.expression)
@@ -399,12 +405,15 @@ def suggest(name: str, options) -> str:
     return f" (did you mean: {', '.join(close)}?)" if close else ""
 
 
+def _repeats(names: list[str]) -> list[str]:
+    """The names that repeat an earlier one, compared case-insensitively."""
+    seen: set[str] = set()
+    return [n for n in names if n.upper() in seen or seen.add(n.upper())]
+
+
 def _duplicates(kind: str, names: list[str]) -> list[str]:
     """Names that repeat, compared case-insensitively: that is how they resolve."""
-    seen: set[str] = set()
-    return [
-        f"duplicate {kind} name {n!r}" for n in names if n.upper() in seen or seen.add(n.upper())
-    ]
+    return [f"duplicate {kind} name {n!r}" for n in _repeats(names)]
 
 
 def _entries(node) -> list:

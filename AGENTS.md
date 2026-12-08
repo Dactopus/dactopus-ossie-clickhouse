@@ -50,10 +50,11 @@ Layers and boundaries:
 - The MCP server (`mcp_server.py`, the `[mcp]` extra) is a thin adapter:
   each tool is one library call, every error of a library call goes back
   as a result with an `error` field, never as an exception, and a call the
-  SDK or the adapter refuses for its arguments (an unknown key, a wrong
-  type) comes back as the SDK's tool error. `client_factory` is the only
-  place that decides which ClickHouse connection a caller gets. The core
-  library must import without the MCP SDK.
+  SDK or the adapter refuses for its arguments (an unknown key of a tool
+  that takes arguments, a wrong type) comes back as the SDK's tool error.
+  `client_factory` is the only place that decides which ClickHouse
+  connection a caller gets. The core library must import without the MCP
+  SDK.
 
 Access control:
 

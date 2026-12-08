@@ -182,13 +182,15 @@ def build_server(
         """The SDK (mcp 2.x) has no setting that refuses a key a tool does not declare:
         it drops the key and calls the tool, so an agent that wrote `filter` for
         `filters` got numbers with no filter and no error (Dactopus/upstream#124). The
-        published schema is each tool's own, unchanged; the check reads it."""
+        published schema is each tool's own, unchanged; the check reads it. A tool that
+        takes no argument is not checked: some clients add a placeholder key to such a
+        call, the SDK drops it, and no answer depends on it."""
 
         async def call_tool(self, name, arguments, context=None):
             tool = next((t for t in await self.list_tools() if t.name == name), None)
             if tool is not None:  # an unknown tool is the SDK's error
                 allowed = list(tool.input_schema.get("properties", {}))
-                if unknown := sorted(set(arguments or {}) - set(allowed)):
+                if allowed and (unknown := sorted(set(arguments or {}) - set(allowed))):
                     raise ToolError(_unknown_arguments(name, unknown, allowed))
             return await super().call_tool(name, arguments, context)
 
@@ -281,7 +283,7 @@ def _unknown_arguments(tool: str, unknown: list[str], allowed: list[str]) -> str
         if len(unknown) == 1
         else f"{tool} takes no arguments {keys}"
     )
-    text += f"; allowed: {', '.join(allowed) or 'none'}"
+    text += f"; allowed: {', '.join(allowed)}"
     if "filter" in unknown and "filters" in allowed:
         text += "; use filters, a list"
     return text

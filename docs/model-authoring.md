@@ -212,7 +212,11 @@ refusal says what to write instead:
 | `COUNT(DISTINCT *)` | `COUNT(DISTINCT a, b, ...)` with the columns it stands for, never `COUNT(*)`, or the expression as a `CLICKHOUSE` text |
 | `COUNT(t.*)`, `myfn(*)` | `COUNT(*)`, or the columns by name |
 
-A question has no `CLICKHOUSE` text, so its refusal does not offer one.
+A question has no `CLICKHOUSE` text, so its refusal does not offer one. Nor
+does the refusal of an expression that a `CLICKHOUSE` text would not
+carry: it is offered only where the whole expression is accepted as
+written. `x LIKE ... ESCAPE ...` is then told the test for the text, as in a
+question.
 
 A field in one dialect may be read by a metric in another: each text
 keeps its own reading. `toDateTime('...')` and `date_diff` reach

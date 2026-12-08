@@ -610,6 +610,43 @@ def test_a_model_expression_with_like_escape_is_still_told_the_clickhouse_text()
         parse(ESCAPED)
 
 
+# A CLICKHOUSE text is offered only for the whole expression clickhouse_problem accepts:
+# `length(s)` there is the byte count, which the Ossie SQL `length` is not.
+OTHER_PART_REFUSED = ["length(s) > 0 AND {}", "{} AND length(s) > 0"]
+TAILED = {
+    "s LIKE 'a!%' ESCAPE '!'": "LIKE ... ESCAPE",
+    "has([1, 2], x)": "array literals",
+    "[1, 2]": "array literals",
+}
+
+
+@pytest.mark.parametrize("form", TAILED)
+def test_a_clickhouse_text_is_offered_for_a_plain_form(form):
+    assert clickhouse_problem(form) is None
+    with pytest.raises(ValueError, match=CLICKHOUSE_TEXT) as e:
+        parse(form)
+    assert TAILED[form] in str(e.value)
+
+
+@pytest.mark.parametrize("pattern", OTHER_PART_REFUSED)
+@pytest.mark.parametrize("form", TAILED)
+def test_a_clickhouse_text_is_not_offered_when_clickhouse_problem_refuses_the_expression(
+    form, pattern
+):
+    text = pattern.format(form)
+    assert clickhouse_problem(text) is not None
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    assert TAILED[form] in str(e.value)
+    assert CLICKHOUSE_TEXT not in str(e.value)
+
+
+def test_a_like_escape_that_is_offered_no_clickhouse_text_is_told_to_test_for_the_text():
+    with pytest.raises(ValueError) as e:
+        parse("length(s) > 0 AND s LIKE '%100!%%' ESCAPE '!'")
+    assert "CONTAINS(x, '100%')" in str(e.value)
+
+
 # COUNT(DISTINCT *) counts distinct rows, which COUNT(*) never does: it is told the columns,
 # and its CLICKHOUSE text runs (the server reads DISTINCT * as every column). `SELECT * AS v`
 # is a syntax error on the server, so no other star form is offered a CLICKHOUSE text.

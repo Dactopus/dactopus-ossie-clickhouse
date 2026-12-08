@@ -1079,6 +1079,32 @@ def test_a_keyless_target_names_the_cardinality_too(tmp_path):
     assert "the relationship declares cardinality OneToMany, and this executor joins" in problem
 
 
+def test_a_keyless_target_of_a_one_to_many_relationship_is_not_told_to_declare_a_key(tmp_path):
+    # By the declaration the 'to' side is the many side: a key declared there would be
+    # false, and ClickHouse would not enforce it, so the join would repeat rows.
+    data = _lines_model("OneToMany")
+    data["datasets"][1].pop("primary_key")
+    (problem,) = join_problems(load_model(write(tmp_path, data)))
+    assert problem == (
+        "cannot prove relationship 'orders_to_lines' is many-to-one: 'lines' declares no "
+        f"primary_key or unique_keys; {ONE_TO_MANY_SAID}"
+    )
+    assert "declare the key" not in problem
+
+
+@pytest.mark.parametrize("cardinality", [None, "ManyToOne"])
+def test_a_keyless_target_of_a_many_to_one_relationship_is_told_to_declare_the_key(
+    tmp_path, cardinality
+):
+    data = _lines_model(cardinality)
+    data["datasets"][1].pop("primary_key")
+    (problem,) = join_problems(load_model(write(tmp_path, data)))
+    assert problem == (
+        "cannot prove relationship 'orders_to_lines' is many-to-one: 'lines' declares no "
+        "primary_key or unique_keys; declare the key its to_columns cover"
+    )
+
+
 def test_a_keyless_target_of_a_one_to_one_relationship_is_not_called_many_to_one(tmp_path):
     data = _lines_model("OneToOne")
     data["datasets"][1].pop("primary_key")

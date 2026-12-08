@@ -751,6 +751,41 @@ def test_a_subscript_of_a_subject_that_is_no_column_names_no_column(text):
     assert "arrayElement(x" not in message and "arrayElement(a" not in message
 
 
+# SQLGlot reads `array(1, 2)[1]` as the array literal `[1]` and drops the call, so the tree
+# has no subscript: the tokens say the `[` follows a call. A valid `array(...)` call beside
+# a subscript is not a literal either.
+ARRAY_CALL_SUBSCRIPTS = {
+    "array(1, 2)[1] = 1": "arrayElement(<the array>, 2)",
+    "ARRAY(1, 2)[1] = 1": "arrayElement(<the array>, 2)",
+    "array(1, 2)[n] = 1": "arrayElement(<the array>, n)",
+    "x = array(1, 2)[n + 1]": "arrayElement(<the array>, n + 1)",
+    "array(1, 2)[1:2] IS NOT NULL": "arraySlice(x, offset, length)",
+    "coalesce(array(1, 2), array(3))[1] = 1": "arrayElement(<the array>, 2)",
+    "array(1, 2)[1] + tags[n]": "arrayElement(<the array>, 2)",
+    "array(1, 2) = tags[n]": "arrayElement(tags, n)",
+    "array(1, 2) = tags[1]": "arrayElement(tags, 2)",
+    "has(array(1, 2), 1) AND tags[1] = 1": "arrayElement(tags, 2)",
+}
+
+
+@pytest.mark.parametrize("text", ARRAY_CALL_SUBSCRIPTS)
+def test_a_subscript_of_an_array_call_is_not_told_it_is_an_array_literal(text):
+    for kwargs in ({}, {"question": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert ARRAY_CALL_SUBSCRIPTS[text] in str(e.value)
+        assert "array literal" not in str(e.value)
+
+
+def test_an_array_literal_before_a_subscript_is_still_told_it_is_a_literal():
+    with pytest.raises(ValueError, match="array literals"):
+        parse("tags = [1, 2] AND array(1, 2)[1] = 1")
+
+
+def test_an_array_call_is_not_refused():
+    assert to_clickhouse(parse("has(array(1, 2), x)"))
+
+
 def test_a_slice_is_advised_as_arraySlice():
     with pytest.raises(ValueError, match=r"arraySlice\(x, offset, length\)"):
         parse("tags[1:2]")

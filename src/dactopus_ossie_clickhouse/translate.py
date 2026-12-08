@@ -19,7 +19,7 @@ import sqlglot.errors
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.parser import Parser
-from sqlglot.tokens import TokenType
+from sqlglot.tokens import Token, TokenType
 
 from dactopus_ossie_clickhouse._vendor.ossie import (
     OssieDataset,
@@ -623,6 +623,44 @@ _STAR_DISTINCT = (
 )
 
 
+def _array_call_subscript(expression: str, tokens: list[Token], i: int) -> exp.Bracket | None:
+    """The subscript that the ``[`` at ``tokens[i]`` opens after a call of ``array``, or
+    None. SQLGlot reads ``array(1, 2)[1]`` as the array literal ``[1]``, as it reads
+    ``ARRAY[1]``, and drops the call, so the tree holds no subscript. The subject is a
+    call, not a column: the Bracket stands for it with a call of ``array``."""
+    if i == 0 or tokens[i - 1].token_type != TokenType.R_PAREN:
+        return None
+    depth = 0
+    for k in range(i - 1, -1, -1):
+        depth += (tokens[k].token_type == TokenType.R_PAREN) - (
+            tokens[k].token_type == TokenType.L_PAREN
+        )
+        if depth == 0:
+            break
+    if k == 0 or tokens[k - 1].text.upper() != "ARRAY":
+        return None
+    inner: list[Token] = []
+    depth = 0
+    for token in tokens[i:]:
+        depth += (token.token_type == TokenType.L_BRACKET) - (
+            token.token_type == TokenType.R_BRACKET
+        )
+        if depth == 0:
+            break
+        inner.append(token)
+    inner = inner[1:]
+    if not inner:
+        return None
+    call = exp.Anonymous(this="array")
+    if any(t.token_type == TokenType.COLON for t in inner):
+        return exp.Bracket(this=call, expressions=[exp.Slice()])
+    try:
+        index = sqlglot.parse_one(expression[inner[0].start : inner[-1].end + 1], read=OssieSQL)
+    except sqlglot.errors.SqlglotError:
+        return None
+    return exp.Bracket(this=call, expressions=[index])
+
+
 def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: bool) -> str:
     """The refusal of ``bracket``, a subscript, with the form to write instead."""
     if isinstance(bracket.expressions[0], exp.Slice):
@@ -688,7 +726,9 @@ def _vendor_syntax(
             if before[-1:] == [TokenType.IN] or before == [TokenType.IN, TokenType.ARRAY]:
                 return f"{_IN_LITERAL}{_clickhouse_tail(expression, clickhouse_text)}"
             # The tree says what `[` is, not the token before it (`date[1]` is a subscript).
-            node = tree.find(exp.Bracket, exp.Array, bfs=False)
+            node = _array_call_subscript(expression, tokens, i) or tree.find(
+                exp.Bracket, exp.Array, bfs=False
+            )
             if isinstance(node, exp.Bracket) and node.expressions:
                 return _subscript_problem(node, expression, clickhouse_text)
             return f"{_LITERAL}{_clickhouse_tail(expression, clickhouse_text)}"

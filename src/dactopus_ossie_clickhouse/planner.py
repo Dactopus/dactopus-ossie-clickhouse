@@ -37,7 +37,7 @@ from dactopus_ossie_clickhouse.model import (
     covers_key,
     declared_keys,
     join_problem,
-    question_name_problems,
+    name_problems,
     reads_source,
     suggest,
     time_zone,
@@ -811,7 +811,7 @@ class Planner:
 
     def __post_init__(self):
         self._zone = time_zone(self.model)
-        if problems := question_name_problems(self.model):
+        if problems := name_problems(self.model):
             # A model built in Python skips check_model, and two metrics of one question
             # name would silently become one.
             raise ModelError(problems)

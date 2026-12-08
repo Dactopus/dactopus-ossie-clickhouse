@@ -209,8 +209,7 @@ def _check_file(doc: OssieSemanticModel) -> list[str]:
         problems.append(
             f"unsupported version {doc.version!r}; this build supports {SUPPORTED_VERSION!r}"
         )
-    for kind, attr in _NAMED:
-        problems += _duplicates(kind, [o.name for o in getattr(doc, attr) or []])
+    problems += _repeated_in_a_list(doc)
     # Per file, so a problem names its file; _clashes refuses an entry in two files.
     problems += _extension(doc)[1]
     return problems
@@ -225,9 +224,6 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
     # its source (spec, "Name Resolution"); a field says which column it reads.
     for d in doc.datasets:
         problems += _extension(d)[1]
-        # Fields and the dataset's metrics share one namespace (spec, "Metric Scoping").
-        names = [f.name for f in d.fields or []] + [m.name for m in d.metrics or []]
-        problems += _duplicates(f"field or metric in dataset {d.name!r}", names)
         for f in d.fields or []:
             problems += _dialect_check(f"field {d.name}.{f.name}", f.expression)
         for m in d.metrics or []:
@@ -248,6 +244,7 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
 
     for m in doc.metrics or []:
         problems += _dialect_check(f"metric {m.name!r}", m.expression)
+    problems += _repeated_in_a_dataset(doc)
     problems += question_name_problems(doc)
 
     for r in doc.relationships or []:
@@ -284,6 +281,31 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
     return problems
 
 
+def _repeated_in_a_list(doc: OssieSemanticModel) -> list[str]:
+    """Datasets, model metrics or relationships that repeat a name."""
+    problems: list[str] = []
+    for kind, attr in _NAMED:
+        problems += _duplicates(kind, [o.name for o in getattr(doc, attr) or []])
+    return problems
+
+
+def _repeated_in_a_dataset(doc: OssieSemanticModel) -> list[str]:
+    """Fields and the dataset's metrics share one namespace (spec, "Metric Scoping")."""
+    problems: list[str] = []
+    for d in doc.datasets:
+        names = [f.name for f in d.fields or []] + [m.name for m in d.metrics or []]
+        problems += _duplicates(f"field or metric in dataset {d.name!r}", names)
+    return problems
+
+
+def name_problems(doc: OssieSemanticModel) -> list[str]:
+    """Names a question cannot tell apart: ``question_name_problems`` and the names that
+    repeat within a list or a dataset, which ``check_model`` reports as it reads a file.
+    The planner calls it: a model built in Python skips ``check_model``, and the later
+    of two metrics, or a metric over a field, of one name would win."""
+    return _repeated_in_a_list(doc) + _repeated_in_a_dataset(doc) + question_name_problems(doc)
+
+
 def question_name_problems(doc: OssieSemanticModel) -> list[str]:
     """Metrics and fields a question cannot tell apart. A name has no quoting, so a dot
     in a dataset's or metric's name lets two metrics share one question name: dataset
@@ -291,8 +313,7 @@ def question_name_problems(doc: OssieSemanticModel) -> list[str]:
     are the model's metric ``a.b`` and dataset ``a``'s metric ``b``. The model's metric
     ``a.b`` also shares its name with dataset ``a``'s field ``b``, which a filter or an
     ``order_by`` would read instead. Names resolve case-insensitively. Two metrics of
-    one scope are ``_duplicates``' to report. The planner calls it too: a model built in
-    Python skips ``check_model``."""
+    one scope are ``_duplicates``' to report."""
     groups: dict[str, dict[str | None, str]] = {}
     for name, m, d in all_metrics(doc):
         scope = d.name.upper() if d else None

@@ -610,10 +610,14 @@ _STAR = (
 )
 
 
-def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
+def _vendor_syntax(
+    expression: str, tree: exp.Expression, clickhouse_text: bool = True
+) -> str | None:
     """What ``expression``, read as Ossie SQL, uses that the spec's grammar lacks, or None.
     A text in the CLICKHOUSE dialect is not asked: it is ClickHouse's, and is read as
-    written where the SQL sent says the same (clickhouse_problem)."""
+    written where the SQL sent says the same (clickhouse_problem). With ``clickhouse_text``
+    False, the expression is a question's, which has no such text to be put in."""
+    tail = f", or {_CLICKHOUSE_TEXT}" if clickhouse_text else ""
     try:
         tokens = OssieSQL().tokenize(expression)
     except sqlglot.errors.SqlglotError:
@@ -626,15 +630,16 @@ def _vendor_syntax(expression: str, tree: exp.Expression) -> str | None:
         if token.token_type == TokenType.L_BRACKET:
             if i and tokens[i - 1].token_type in _ENDS_EXPRESSION:
                 return _SUBSCRIPT
-            return f"{_LITERAL}, or {_CLICKHOUSE_TEXT}"
+            return f"{_LITERAL}{tail}"
     if tree.find(exp.Escape):
-        return f"LIKE ... ESCAPE is not part of Ossie SQL; {_CLICKHOUSE_TEXT}"
+        escape = f"; {_CLICKHOUSE_TEXT}" if clickhouse_text else ""
+        return f"LIKE ... ESCAPE is not part of Ossie SQL{escape}"
     for star in tree.find_all(exp.Star):
         # COUNT(*) is the Count whose argument is the Star itself. AGG(*) and METRIC(*)
         # are refused for the call, not for the star.
         counts = isinstance(star.parent, exp.Count) and star.arg_key == "this"
         if not counts and not (agg_call(star.parent) or metric_call(star.parent)):
-            return f"{_STAR}, or {_CLICKHOUSE_TEXT}"
+            return f"{_STAR}{tail}"
     return None
 
 
@@ -650,7 +655,10 @@ def parse(
         tree = sqlglot.parse_one(expression, read=QuestionSQL if question else OssieSQL)
     except sqlglot.errors.SqlglotError as e:
         raise ValueError(f"cannot parse {expression!r}: {str(e).splitlines()[0]}") from e
-    if not isinstance(expression, ClickHouseText) and (problem := _vendor_syntax(expression, tree)):
+    in_question = question or named
+    if not isinstance(expression, ClickHouseText) and (
+        problem := _vendor_syntax(expression, tree, not in_question)
+    ):
         raise ValueError(f"{problem}: {expression!r}")
     for node in tree.walk():
         if isinstance(node, _DISALLOWED):
@@ -659,7 +667,7 @@ def parse(
             )
         if metric_call(node):
             if not isinstance(expression, ClickHouseText):
-                where = "question" if question or named else "field" if field else "metric"
+                where = "question" if in_question else "field" if field else "metric"
                 raise ValueError(f"{metric_refusal(node, where)}: {expression!r}")
             node.meta["vendor_call"] = True
         filtered_metric = (

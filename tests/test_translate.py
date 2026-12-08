@@ -497,6 +497,15 @@ def test_a_refusal_offers_a_clickhouse_text_only_where_one_accepts_the_form(text
         assert clickhouse_problem(in_clickhouse_text) is None, in_clickhouse_text
 
 
+@pytest.mark.parametrize("text", WAY_OUT)
+def test_a_question_is_not_told_to_write_a_clickhouse_text(text):
+    # A filter and a metric expression of a question have no CLICKHOUSE text.
+    for kwargs in ({"question": True}, {"named": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert CLICKHOUSE_TEXT not in str(e.value) and "ClickHouse's own" not in str(e.value)
+
+
 ADVISED = {
     # advice, parsed as Ossie SQL: what the server answers, where there is a table-free value
     "CAST('1' AS INT)": 1,

@@ -289,8 +289,81 @@ def test_sql_needs_no_supported_dialect(tmp_path, tpcds):
 def test_a_model_metric_may_not_take_a_datasets_metric_name(tmp_path, tpcds):
     tpcds["metrics"][0]["name"] = "Store_Sales.total_quantity"
     assert problems_of(tmp_path, tpcds) == [
-        "metric 'Store_Sales.total_quantity' has the name of a dataset's metric"
+        "the model's metric 'Store_Sales.total_quantity' and dataset 'store_sales' metric "
+        "'total_quantity' are both asked for as 'store_sales.total_quantity'; "
+        "names compare without case, so rename one"
     ]
+
+
+def dotted(a_metric: str, b_name: str, b_metric: str, model_metric: str | None = None) -> dict:
+    """Dataset ``a`` holding ``a_metric`` and dataset ``b_name`` holding ``b_metric``."""
+
+    def dataset(name, metric):
+        return {
+            "name": name,
+            "source": f"db.{name}",
+            "fields": [{"name": "id", "expression": {"sql": "id"}}],
+            "metrics": [{"name": metric, "expression": {"sql": "SUM(id)"}}],
+        }
+
+    data = {
+        "version": SUPPORTED_VERSION,
+        "name": "dotted",
+        "datasets": [dataset("a", a_metric), dataset(b_name, b_metric)],
+    }
+    if model_metric:
+        data["metrics"] = [{"name": model_metric, "expression": {"sql": "SUM(a.id)"}}]
+    return data
+
+
+def test_two_datasets_metrics_with_the_same_question_name_are_refused(tmp_path):
+    # Dataset a's metric 'b.c' and dataset 'a.b''s metric 'c' are both 'a.b.c'.
+    assert problems_of(tmp_path, dotted("b.c", "a.b", "c")) == [
+        "dataset 'a' metric 'b.c' and dataset 'a.b' metric 'c' are both asked for as 'a.b.c'; "
+        "names compare without case, so rename one"
+    ]
+
+
+def test_a_model_metric_against_a_datasets_metric_with_a_dot(tmp_path):
+    # The model's metric 'a.b' is dataset a's metric 'b'.
+    assert problems_of(tmp_path, dotted("b", "z", "y", model_metric="a.b")) == [
+        "the model's metric 'a.b' and dataset 'a' metric 'b' are both asked for as 'a.b'; "
+        "names compare without case, so rename one"
+    ]
+
+
+def test_a_question_name_collision_ignores_case(tmp_path):
+    assert problems_of(tmp_path, dotted("B.c", "A.b", "C")) == [
+        "dataset 'a' metric 'B.c' and dataset 'A.b' metric 'C' are both asked for as 'a.b.c'; "
+        "names compare without case, so rename one"
+    ]
+
+
+def test_three_metrics_with_one_question_name_are_one_problem(tmp_path):
+    data = dotted("b.c", "a.b", "c", model_metric="a.b.c")
+    (problem,) = problems_of(tmp_path, data)
+    assert problem == (
+        "the model's metric 'a.b.c', dataset 'a' metric 'b.c' and dataset 'a.b' metric 'c' "
+        "are all asked for as 'a.b.c'; names compare without case, so rename one"
+    )
+
+
+def test_a_collision_across_files_is_found_on_the_whole(tmp_path):
+    # Neither file repeats a name of the other, so only the combined model shows it.
+    data = dotted("b.c", "a.b", "c")
+    first, second = copy.deepcopy(data), copy.deepcopy(data)
+    first["datasets"], second["datasets"] = data["datasets"][:1], data["datasets"][1:]
+    with pytest.raises(ModelError) as e:
+        load_model(write(tmp_path, first, "a.yaml"), write(tmp_path, second, "b.yaml"))
+    assert e.value.problems == [
+        "dataset 'a' metric 'b.c' and dataset 'a.b' metric 'c' are both asked for as 'a.b.c'; "
+        "names compare without case, so rename one"
+    ]
+
+
+def test_dotted_names_without_a_collision_load(tmp_path):
+    doc = load_model(write(tmp_path, dotted("b.c", "a.b", "d")))
+    assert [d.name for d in doc.datasets] == ["a", "a.b"]
 
 
 def test_unsupported_dialect_only(tmp_path, tpcds):

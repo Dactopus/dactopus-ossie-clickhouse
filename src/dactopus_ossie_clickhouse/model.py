@@ -239,11 +239,9 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
         for which, key in keys:
             problems += [f"dataset {d.name!r}: {which} {p}" for p in _unknown_fields(key, d)]
 
-    scoped = {name.upper() for name, _, d in all_metrics(doc) if d}
     for m in doc.metrics or []:
         problems += _dialect_check(f"metric {m.name!r}", m.expression)
-        if m.name.upper() in scoped:
-            problems.append(f"metric {m.name!r} has the name of a dataset's metric")
+    problems += _question_names(doc)
 
     for r in doc.relationships or []:
         if len(r.from_columns) != len(r.to_columns):
@@ -276,6 +274,30 @@ def _check_whole(doc: OssieSemanticModel) -> list[str]:
                 f"{what}: a {VENDOR} entry in nonportable_extensions is read on the model and "
                 "datasets only"
             )
+    return problems
+
+
+def _question_names(doc: OssieSemanticModel) -> list[str]:
+    """Metrics a question cannot tell apart. A name has no quoting, so a dot in a
+    dataset's or metric's name lets two metrics share one question name: dataset
+    ``a``'s metric ``b.c`` and dataset ``a.b``'s metric ``c`` are both ``a.b.c``, as
+    are the model's metric ``a.b`` and dataset ``a``'s metric ``b``. Names resolve
+    case-insensitively. Two metrics of one scope are ``_duplicates``' to report."""
+    groups: dict[str, dict[str | None, str]] = {}
+    for name, m, d in all_metrics(doc):
+        scope = d.name.upper() if d else None
+        who = f"dataset {d.name!r} metric {m.name!r}" if d else f"the model's metric {m.name!r}"
+        groups.setdefault(name.upper(), {}).setdefault(scope, who)
+    problems = []
+    for key, scopes in groups.items():
+        if len(scopes) < 2:
+            continue
+        *rest, last = scopes.values()
+        both = "both" if len(scopes) == 2 else "all"
+        problems.append(
+            f"{', '.join(rest)} and {last} are {both} asked for as {key.lower()!r}; "
+            "names compare without case, so rename one"
+        )
     return problems
 
 

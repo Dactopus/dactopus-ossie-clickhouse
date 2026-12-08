@@ -42,6 +42,12 @@ upgrade.
   another key (`filter` for `filters`, `dimension`, `order`) was answered
   as if the key were absent, and is now refused with an error that names
   the key and lists the arguments the tool takes.
+- Rename one of two metrics that a question names alike: a dot in a
+  dataset's or metric's name let dataset `a`'s metric `b.c` and dataset
+  `a.b`'s metric `c` both be `a.b.c` (or the model's metric `a.b` and
+  dataset `a`'s metric `b` both be `a.b`), and the later one silently
+  replaced the other. Such a model no longer loads, and the message names both
+  metrics.
 
 ## 0.19.0
 

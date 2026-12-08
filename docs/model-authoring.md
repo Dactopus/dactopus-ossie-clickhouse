@@ -204,12 +204,15 @@ refusal says what to write instead:
 |---|---|
 | `x::int` | `CAST(x AS INT)` |
 | `ARRAY[1, 2]`, `[1, 2]` | `array(1, 2)`, or the expression as a `CLICKHOUSE` text |
-| `x[i]` | `arrayElement(x, i + 1)`: `x[i]` counted from 0 here, `arrayElement` counts from 1 |
+| `x IN [1, 2]` | `x IN (1, 2)`, or the expression as a `CLICKHOUSE` text |
+| `x[1]`, an integer index | `arrayElement(x, 2)`: `x[i]` counted from 0 here, `arrayElement` counts from 1, so add 1 to a number |
+| `x[n]`, `m['color']`, a column, an expression or a Map key as the index | `arrayElement(x, n)`, `arrayElement(m, 'color')` as written, or the expression as a `CLICKHOUSE` text |
 | `{'a': 1}` | `map('a', 1)` |
-| `x LIKE 'a!%' ESCAPE '!'` | the expression as a `CLICKHOUSE` text |
-| `COUNT(DISTINCT *)`, `COUNT(t.*)`, `myfn(*)` | `COUNT(*)`, or the columns by name |
+| `x LIKE 'a!%' ESCAPE '!'` | in a field or metric, the expression as a `CLICKHOUSE` text; in a question, a test for the text as written, where a `%` or `_` stands for itself: `x = 'a%'`, `CONTAINS(x, 'a%')`, `STARTSWITH(x, 'a%')` or `ENDSWITH(x, 'a%')` |
+| `COUNT(DISTINCT *)` | `COUNT(DISTINCT a, b, ...)` with the columns it stands for, never `COUNT(*)`, or the expression as a `CLICKHOUSE` text |
+| `COUNT(t.*)`, `myfn(*)` | `COUNT(*)`, or the columns by name |
 
-A question has no `CLICKHOUSE` text, so its refusal leaves that way out.
+A question has no `CLICKHOUSE` text, so its refusal does not offer one.
 
 A field in one dialect may be read by a metric in another: each text
 keeps its own reading. `toDateTime('...')` and `date_diff` reach

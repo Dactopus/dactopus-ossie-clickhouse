@@ -19,11 +19,14 @@ from dactopus_ossie_clickhouse.access import Hidden, restrict
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.mcp_server import describe, summary
-from dactopus_ossie_clickhouse.model import join_problems, relationship_steps, steps
+from dactopus_ossie_clickhouse.model import join_problems, relationship_steps, split_steps, steps
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query
 
 FIXTURE = Path(__file__).parent / "fixtures" / "cardinality.yaml"
 DATABASE = "ossie_cardinality"
+CUST_N = "COUNT(customers.customer_id)"
+HAVING_MANY = "COUNT(customers.customer_id) > 1"
+HAVING_TWO = "COUNT(customers.customer_id) = 2"
 
 # The rows of the compliance retail data (retail.sql), and profiles: C2 has none, and
 # C9 is no customer.
@@ -197,11 +200,12 @@ def test_a_step_keeps_the_columns_of_the_side_it_starts_and_ends_at(tmp_path):
     assert doc.relationships[0].from_columns == ["id"]  # the model is never rewritten
 
 
-def test_a_self_relationship_gives_no_step_and_no_problem(tmp_path):
+@pytest.mark.parametrize("cardinality", ["OneToMany", "OneToOne", "ManyToOne", None])
+def test_a_self_relationship_gives_no_step_and_no_problem(tmp_path, cardinality):
     """No question can cross it (section 4: it takes no part in paths), so validate has
-    nothing to report even where its columns cover no key."""
-    document = pair_document("OneToMany")
-    document["relationships"][0].update({"to": "a", "from_columns": ["ref"], "to_columns": ["id"]})
+    nothing to report even where its columns cover no key, declared or not."""
+    document = pair_document(cardinality)
+    document["relationships"][0].update({"to": "a", "from_columns": ["ref"], "to_columns": ["ref"]})
     doc = build(tmp_path, document)
     assert steps(doc) == []
     assert join_problems(doc) == []
@@ -444,6 +448,73 @@ def test_a_model_metric_filtered_by_the_other_side_is_answered_from_its_own_rows
         assert sorted(got, key=_key) == sorted(duck.sql(gold).fetchall(), key=_key)
 
 
+TWICE_DATABASE = "ossie_cardinality_twice"
+
+
+@pytest.fixture(scope="module")
+def twice(clickhouse, tmp_path_factory):
+    """The data above, but profiles holds C3 twice (silver and gold): ClickHouse does not
+    enforce the key. Executors of the model with customers_to_profiles OneToOne and
+    ManyToOne, both on these rows."""
+    clickhouse.command(f"CREATE DATABASE IF NOT EXISTS {TWICE_DATABASE}")
+    for table, (columns, _) in COLUMNS.items():
+        clickhouse.command(f"DROP TABLE IF EXISTS {TWICE_DATABASE}.{table}")
+        clickhouse.command(
+            f"CREATE TABLE {TWICE_DATABASE}.{table} ({columns}) ENGINE = MergeTree ORDER BY tuple()"
+        )
+        rows = ROWS[table] + (", ('C3', 'gold')" if table == "profiles" else "")
+        clickhouse.command(f"INSERT INTO {TWICE_DATABASE}.{table} VALUES {rows}")
+    out = []
+    for many in (False, True):
+        tmp = tmp_path_factory.mktemp("twice")
+        document = data()
+        for d in document["datasets"]:
+            d["source"] = d["source"].replace(DATABASE, TWICE_DATABASE)
+        document["metrics"] = [
+            {"name": "gold_n", "expression": {"sql": GOLD_N}},
+            {"name": "cust_n", "expression": {"sql": CUST_N}},
+        ]
+        if many:
+            relationship(document, "customers_to_profiles").pop("cardinality")
+        out.append(Executor(clickhouse, build(tmp, document)))
+    yield out
+    clickhouse.command(f"DROP DATABASE {TWICE_DATABASE}")
+
+
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        # WEST has one customer, C3, who has two profiles and counts once.
+        (Query(("gold_n",), ("customers.region",), (HAVING_TWO,)), [("EAST", 1)]),
+        (Query(("gold_n", "cust_n"), (), (HAVING_MANY,)), [(3, 4)]),
+        (
+            Query(("gold_n", "cust_n"), ("customers.region",), (HAVING_MANY,)),
+            [("EAST", 1, 2)],
+        ),
+    ],
+    ids=["having-by-region", "having-alone", "having-by-region-two-metrics"],
+)
+def test_a_one_to_one_filter_on_a_key_stored_twice_counts_the_customer_once(twice, query, rows):
+    """The same rows as the ManyToOne declaration answers, the HAVING stitched over the
+    customers' rows."""
+    one_to_one, many_to_one_ = twice
+    assert sorted(one_to_one.execute(query).rows, key=_key) == rows
+    assert sorted(many_to_one_.execute(query).rows, key=_key) == rows
+
+
+EAST_ROWS_BY_TIER = """SELECT p.tier, COUNT(*) FILTER (WHERE c.region = 'EAST') FROM customers c
+    LEFT JOIN profiles p ON c.customer_id = p.customer_id GROUP BY p.tier"""
+
+
+def test_count_star_filtered_by_a_dataset_counts_that_datasets_rows(ex, duck, tmp_path):
+    """east_rows counts the customers of EAST, by the tier of their profile: the customers
+    are the rows, C2 who has no profile is a NULL group, and C4 (NORTH) a zero."""
+    other = Executor(ex.client, with_counts(tmp_path, extra=READS_NO_DATASET))
+    got = other.execute(Query(("east_rows",), ("profiles.tier",))).rows
+    assert sorted(got, key=_key) == sorted(duck.sql(EAST_ROWS_BY_TIER).fetchall(), key=_key)
+    assert sorted(got, key=_key) == [("gold", 1), ("silver", 0), (None, 1)]
+
+
 def test_a22_a_region_without_visits_is_not_a_group(ex):
     rows = ex.execute(Query(("visits.visit_count",), ("customers.region",))).rows
     assert sorted(rows) == [("NORTH", 2), ("WEST", 1)]  # EAST has no visits
@@ -615,6 +686,71 @@ def test_the_rows_of_a_one_to_one_pair_come_from_the_aggregate_or_the_dimension(
     assert sql.split(" FROM ", 1)[1].startswith(f"ossie_cardinality.{root} AS {root}")
 
 
+STITCH_QUESTIONS = [
+    Query(("gold_n",), ("customers.region",), (HAVING_TWO,)),
+    Query(("gold_n", "cust_n"), (), (HAVING_MANY,)),
+    Query(("gold_n", "cust_n"), ("customers.region",), (HAVING_MANY,)),
+    Query(("gold_n", "cust_n"), ("profiles.tier",), (HAVING_MANY,)),
+]
+
+
+def with_counts(tmp_path, *, profiles_many_to_one: bool = False, extra=()):
+    """gold_n and cust_n count customers, gold_n by the FILTER on profiles, and
+    ``extra`` metrics (name, sql); ``customers_to_profiles`` ManyToOne when asked."""
+    document = data()
+    document["metrics"] = [
+        {"name": n, "expression": {"sql": sql}}
+        for n, sql in [("gold_n", GOLD_N), ("cust_n", CUST_N), *extra]
+    ]
+    if profiles_many_to_one:
+        relationship(document, "customers_to_profiles").pop("cardinality")
+    return build(tmp_path, document, "many.yaml" if profiles_many_to_one else "one.yaml")
+
+
+@pytest.mark.parametrize(
+    "query", STITCH_QUESTIONS, ids=lambda q: " | ".join([*q.metrics, *q.dimensions, *q.filters])
+)
+def test_a_unit_that_filters_on_the_other_side_of_a_one_to_one_pair_is_rooted_on_its_arguments(
+    tmp_path, query
+):
+    """The FILTER of gold_n reads profiles, and does not make profiles its rows (section
+    5.2): the stitch roots it on customers as the same question is rooted over a
+    ManyToOne relationship, and answers what that answers."""
+    one = Planner(with_counts(tmp_path))
+    many = Planner(with_counts(tmp_path, profiles_many_to_one=True))
+    assert "refused" not in outcome(many, query)
+    assert outcome(one, query) == outcome(many, query)
+
+
+EAST_ROWS = "COUNT(*) FILTER (WHERE customers.region = 'EAST')"
+READS_NO_DATASET = [("now_ts", "CURRENT_TIMESTAMP"), ("east_rows", EAST_ROWS)]
+NO_ARGUMENT_QUESTIONS = [
+    # An aggregate that reads no dataset takes no home; the dimension's dataset decides.
+    Query(("now_ts",), ("customers.region",), ("profiles.tier = 'gold'",)),
+    Query(("now_ts",), ("profiles.tier",), ("customers.region = 'WEST'",)),
+    # COUNT(*) takes the datasets of its FILTER, which names the rows it counts.
+    Query(("east_rows",), ("profiles.tier",)),
+    Query(("east_rows",), ("customers.region",)),
+]
+
+
+@pytest.mark.parametrize(
+    ("query", "root"),
+    list(
+        zip(NO_ARGUMENT_QUESTIONS, ["customers", "profiles", "customers", "customers"], strict=True)
+    ),
+    ids=["now-by-customers", "now-by-profiles", "east-rows-by-tier", "east-rows-by-region"],
+)
+def test_a_metric_that_reads_no_dataset_roots_a_one_to_one_pair_on_its_filter_or_dimension(
+    tmp_path, query, root
+):
+    sql = Planner(with_counts(tmp_path, extra=READS_NO_DATASET)).sql(query)
+    assert sql.split(" FROM ", 1)[1].startswith(f"ossie_cardinality.{root} AS {root}")
+    many = Planner(with_counts(tmp_path, profiles_many_to_one=True, extra=READS_NO_DATASET))
+    if root == "customers":  # ManyToOne reaches profiles from customers only
+        assert outcome(many, query) == sql
+
+
 def test_dimensions_of_both_sides_of_a_one_to_one_pair_stay_ambiguous_with_a_filter(model):
     with pytest.raises(PlanError, match="ambiguous root dataset among"):
         Planner(model).sql(
@@ -660,6 +796,47 @@ def test_a_failing_one_to_one_side_still_answers_the_other_direction(tmp_path):
     assert planner._paths("customers", "profiles") == []
     sql = planner.sql(Query(("profiles.profile_count",), ("customers.region",)))
     assert "FROM ossie_cardinality.profiles AS profiles LEFT JOIN (SELECT DISTINCT" in sql
+    # The question that needs the other direction is refused with the problem of its step.
+    with pytest.raises(PlanError) as e:
+        planner.sql(Query(("orders.total_revenue",), ("profiles.tier",)))
+    assert str(e.value) == (
+        "datasets ['orders', 'profiles'] are not joined through many-to-one relationships "
+        f"from one root; {problem}"
+    )
+    # One that needs no dropped step says nothing of it.
+    with pytest.raises(PlanError) as e:
+        planner.sql(Query(("orders.total_revenue",), ("visits.visit_id", "returns.return_id")))
+    assert "customers_to_profiles" not in str(e.value)
+
+
+def test_the_steps_a_planner_walks_and_sets_aside_are_built_once(tmp_path):
+    doc = pair(tmp_path, "OneToOne", b_key=("ref",))
+    walked, set_aside = split_steps(doc)
+    assert [(s.start, s.end) for s in walked] == [("b", "a")]
+    assert [(s.start, s.end) for s in set_aside] == [("a", "b")]
+    assert set_aside[0].problem == join_problems(doc)[0]
+    assert steps(doc) == walked
+    # A step that fails and has no partner stays, and is not set aside.
+    walked, set_aside = split_steps(pair(tmp_path, "OneToMany", a_key=("ref",)))
+    assert len(walked) == 1 and set_aside == []
+
+
+MIX = "COUNT(DISTINCT customers.region || profiles.tier)"
+
+
+def test_an_aggregate_that_reads_both_datasets_of_a_one_to_one_pair_says_so(tmp_path):
+    """Section 5.2 refuses it: its rows are those of neither dataset. The advice is to
+    use a metric of one dataset, or to split it; a metric to start from cannot help."""
+    document = data()
+    document["metrics"] = [{"name": "mix", "expression": {"sql": MIX}}]
+    with pytest.raises(PlanError) as e:
+        Planner(build(tmp_path, document)).sql(Query(("mix",)))
+    assert str(e.value) == (
+        "ambiguous root dataset among ['customers', 'profiles']: each reaches the others "
+        "through OneToOne relationships, and one aggregate reads 'customers' and 'profiles', "
+        "so nothing says whose rows it aggregates; use a metric of one of the datasets, or "
+        "split the aggregate into one that reads each"
+    )
 
 
 # --- what an agent sees -----------------------------------------------------------------

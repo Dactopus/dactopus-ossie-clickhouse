@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
 
@@ -42,7 +42,7 @@ from dactopus_ossie_clickhouse.model import (
     declared_keys,
     name_problems,
     reads_source,
-    steps,
+    split_steps,
     suggest,
     time_zone,
 )
@@ -836,9 +836,11 @@ class Planner:
             if ds is not None:
                 self._scopes[name.upper()] = ds
         # The steps are built once, from the declared cardinalities (model.steps): the
-        # planner walks these and never reads a relationship's direction itself.
+        # planner walks these and never reads a relationship's direction itself. A step a
+        # OneToOne pair sets aside for its problem is kept apart: _root names it.
         self._out: dict[str, list[Step]] = {}
-        for step in steps(self.model):
+        walked, self._set_aside = split_steps(self.model)
+        for step in walked:
             self._out.setdefault(step.start.upper(), []).append(step)
 
     # --- resolution ---------------------------------------------------------
@@ -1303,15 +1305,23 @@ class Planner:
         visit(node)
         return frozenset(parts)
 
+    def _read_sets(self, tree: exp.Expression) -> list[set[str]]:
+        """For each aggregate of ``tree``, the datasets its arguments read: whose rows it
+        aggregates. An aggregate whose arguments read none (COUNT(*)) takes the datasets
+        of its FILTER, as _metric_tree lets that FILTER name its rows."""
+        return [
+            {
+                self._datasets[t.upper()].name
+                for t in args or filtered
+                if t.upper() in self._datasets
+            }
+            for _, args, filtered in _aggregate_reads(tree)
+        ]
+
     def _read_homes(self, tree: exp.Expression) -> set[str]:
-        """The datasets the arguments of the aggregates of ``tree`` read: whose rows it
-        aggregates, and so the roots _root may choose between."""
-        return {
-            self._datasets[t.upper()].name
-            for _, args, _ in _aggregate_reads(tree)
-            for t in args
-            if t.upper() in self._datasets
-        }
+        """The datasets the aggregates of ``tree`` aggregate the rows of, and so the roots
+        _root may choose between (_read_sets)."""
+        return set().union(*self._read_sets(tree))
 
     def _one_row_per_dataset(self, root: str, name: str) -> bool:
         """Whether every relationship on the one path from ``root`` to ``name`` joins a
@@ -1325,7 +1335,7 @@ class Planner:
             return u.home
         try:
             key = {self.dataset(d).name for d in u.key}
-            return self._root(key, key).name if key else None
+            return self._root(key, self._read_homes(u.tree)).name if key else None
         except PlanError:
             return None
 
@@ -1507,7 +1517,12 @@ class Planner:
                     todo.append(step.end.upper())
         return {self._datasets[n].name for n in seen}
 
-    def _root(self, used: set[str], homes: set[str] | frozenset[str] = frozenset()) -> OssieDataset:
+    def _root(
+        self,
+        used: set[str],
+        homes: set[str] | frozenset[str] = frozenset(),
+        reads: Sequence[set[str]] = (),
+    ) -> OssieDataset:
         """The used dataset that reaches every other one by steps. Where several do and
         every pair of them is joined by OneToOne relationships alone, the rows a question
         aggregates decide: a metric's home dataset is the root (apache/ossie#653
@@ -1518,7 +1533,8 @@ class Planner:
         ambiguous. So does one whose metrics have more than one home among
         them; _stitch answers those one home at a time. Candidates that reach each other
         otherwise (two ManyToOne relationships between a pair, a cycle) stay ambiguous,
-        as they were before ``cardinality`` was read."""
+        as they were before ``cardinality`` was read. ``reads`` (the datasets each
+        aggregate reads, _read_sets) only make the refusal say which aggregate it is."""
         candidates = [self.dataset(n) for n in sorted(used) if used <= self._reachable(n)]
         if len(candidates) > 1 and self._same_rows(candidates):
             chosen = [c for c in candidates if c.name in homes]
@@ -1527,19 +1543,33 @@ class Planner:
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
+            # A OneToOne step set aside for its problem (steps) may be the one missing.
+            wanted = {u.upper() for u in used}
+            reached = {r.upper() for u in used for r in self._reachable(u)}
+            missing = [
+                step.problem
+                for step in self._set_aside
+                if step.start.upper() in reached and step.end.upper() in wanted
+            ]
             raise PlanError(
                 f"datasets {sorted(used)} are not joined through many-to-one relationships "
-                "from one root"
+                "from one root" + "".join(f"; {problem}" for problem in missing)
             )
+        if not self._same_rows(candidates):
+            raise PlanError(f"ambiguous root dataset among {[c.name for c in candidates]}")
+        names = {c.name for c in candidates}
+        both = next((sorted(names & r) for r in reads if len(names & r) > 1), None)
+        advice = (
+            f"one aggregate reads {' and '.join(map(repr, both))}, so nothing says whose rows "
+            "it aggregates; use a metric of one of the datasets, or split the aggregate into "
+            "one that reads each"
+            if both
+            else "nothing says whose rows to start from; ask for a metric of the dataset to "
+            "start from, and of that one alone"
+        )
         raise PlanError(
-            f"ambiguous root dataset among {[c.name for c in candidates]}"
-            + (
-                ": each reaches the others through OneToOne relationships, and nothing says "
-                "whose rows to start from; ask for a metric of the dataset to start from, "
-                "and of that one alone"
-                if self._same_rows(candidates)
-                else ""
-            )
+            f"ambiguous root dataset among {[c.name for c in candidates]}: each reaches the "
+            f"others through OneToOne relationships, and {advice}"
         )
 
     def _same_rows(self, candidates: list[OssieDataset]) -> bool:
@@ -1938,14 +1968,14 @@ class Planner:
             used = {self.model.datasets[0].name}
         root = None
         # Whose rows the question is about, where several roots tie: the datasets its
-        # aggregates take arguments from (a FILTER does not count), or with no aggregate
-        # the datasets of its dimensions.
-        homes = (
-            set().union(*(self._read_homes(tree) for _, tree in measured)) if measured else anchors
-        )
+        # aggregates take arguments from (a FILTER does not count, unless the arguments
+        # read none), or with no aggregate that reads a dataset the datasets of its
+        # dimensions.
+        reads = [read for _, tree in measured for read in self._read_sets(tree)]
+        homes = set().union(*reads) or anchors
         if used:
             try:
-                root = self._root(used, homes)
+                root = self._root(used, homes, reads)
                 one_to_one = self._one_to_one(root.name)
                 for label, inputs in checked:
                     _check_rows(label, inputs, root.name, touched, one_to_one)

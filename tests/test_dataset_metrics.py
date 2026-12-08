@@ -21,7 +21,7 @@ from tests.test_stitch import COLUMNS, FIXTURE, ROWS
 def metric(name: str, expression: str) -> dict:
     return {
         "name": name,
-        "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": expression}]},
+        "expression": {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": expression}]},
     }
 
 
@@ -148,7 +148,9 @@ def test_time_strings_in_and_on_a_dataset_metric(tmp_path):
         {
             "name": "placed_at",
             "datatype": "DateTime",
-            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "placed_at"}]},
+            "expression": {
+                "nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": "placed_at"}]
+            },
         }
     )
     orders["metrics"] += [

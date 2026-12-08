@@ -54,6 +54,10 @@ CASES = {
     "a04_having_on_unselected_measure": Query(
         ("emp.sum_sal",), ("emp.job",), ("emp.emp_count > 2",), ("emp.sum_sal desc",), 3
     ),
+    # NULL + a number is NULL: the departments without commissions have no total.
+    "a15_null_measure_propagates": Query(
+        ("emp.sum_sal + emp.sum_comm AS total_pay",), ("emp.deptno",), order_by=("emp.deptno",)
+    ),
     "a06_nulls_follow_aggregate": Query(
         ("emp.emp_count", "emp.comm_count", "emp.sum_comm", "emp.avg_comm"),
         ("emp.deptno",),
@@ -138,6 +142,8 @@ NOT_ASKED = {
     "a10_cte_passes_measures_through": "a CTE that renames measures",
     "a11_agg_in_where_subquery": "a measure in a WHERE subquery",
     "a12_aggregate_over_agg_values": "an aggregate over measure values, and UNION ALL",
+    "a13_nested_ctes_pass_measures_through": "CTEs that rename and project measures",
+    "a14_agg_in_correlated_subquery": "a measure in a correlated WHERE subquery",
     "b03_top_n_join_as_filter": _SUBQUERY,
     "b05_manager_counted_once": _TWICE,
     "b06_range_join_fan_out": _RANGE,
@@ -152,6 +158,13 @@ NOT_ASKED = {
     # department without employees.
     "b17_left_join_empty_group": "LEFT JOIN from the one side",
     "b19_nonunique_filter_no_fan_out": _SUBQUERY,
+    # The rows of one dataset with no measure: a question asks for metrics. The
+    # expression is answered by test_dayofweek_is_iso, by value.
+    "dayofweek_iso": "rows of a dataset, not metrics",
+    # The error of a query that names the model in FROM: a question names no
+    # relation. test_a_model_is_not_a_relation checks that none is asked.
+    "e01_semantic_model_not_a_relation": "the semantic model named as a relation in FROM",
+    "join_without_measures": "datasets joined in FROM, rows with no measure",
 }
 
 # DuckDB column types of scott.sql -> ClickHouse. Nullable follows DESCRIBE.
@@ -309,3 +322,32 @@ def test_aggregates_over_no_rows(ex):
     COUNT is 0, whatever ClickHouse's own defaults."""
     result = ex.execute(Query(("emp.sum_sal", "emp.emp_count"), filters=("emp.sal < 0",)))
     assert result.rows == [(None, 0)]
+
+
+def test_a_model_is_not_a_relation(ex):
+    """e01: only a dataset's metric answers a question, and it is named with its dataset;
+    the model is no dataset, so a bare ``sum_sal`` or ``scott_model.sum_sal`` is unknown."""
+    for name in ("sum_sal", "scott_model.sum_sal"):
+        with pytest.raises(PlanError, match=f"unknown metric '{re.escape(name)}'"):
+            ex.execute(Query((name,)))
+
+
+@pytest.mark.parametrize("day", range(1, 8))
+def test_dayofweek_is_iso(ex, scott_duck, day):
+    """dayofweek_iso: DAYOFWEEK, in EXTRACT and in DATE_PART, is the ISO 8601 day
+    number, Monday 1 to Sunday 7 (spec, "Alternative Extraction Syntax"). The expected
+    hire dates are the script's expansion, DuckDB's ISODOW, over every employee."""
+    wanted = {
+        d
+        for (d,) in scott_duck.execute(
+            f"SELECT hiredate FROM scott.emp WHERE EXTRACT(ISODOW FROM hiredate) = {day}"
+        ).fetchall()
+    }
+    if day in (1, 7):  # the two days that tell the numberings apart (the script's note)
+        assert wanted
+    for call_ in (
+        f"EXTRACT(DAYOFWEEK FROM emp.hiredate) = {day}",
+        f"DATE_PART('dayofweek', emp.hiredate) = {day}",
+    ):
+        got = ex.execute(Query(("emp.emp_count",), ("emp.hiredate",), (call_,)))
+        assert {r[0] for r in got.rows} == wanted, (call_, got.sql)

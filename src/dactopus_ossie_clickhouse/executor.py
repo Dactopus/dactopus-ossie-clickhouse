@@ -20,7 +20,7 @@ import clickhouse_connect
 from clickhouse_connect.driver.exceptions import ClickHouseError, OperationalError
 from sqlglot import exp
 
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDataset, OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieDataset, OssieSemanticModel
 from dactopus_ossie_clickhouse.access import Hidden, Policy, restrict
 from dactopus_ossie_clickhouse.model import all_metrics, overrides, time_zone
 from dactopus_ossie_clickhouse.planner import (
@@ -186,13 +186,13 @@ class ServerFunctions:
 class Executor:
     """Runs as whoever the client is connected as; sees only what that user may read."""
 
-    def __init__(self, client, model: OssieDocument, policy: Policy | None = None):
-        if not isinstance(model, OssieDocument):
+    def __init__(self, client, model: OssieSemanticModel, policy: Policy | None = None):
+        if not isinstance(model, OssieSemanticModel):
             # One built with an installed apache-ossie is another class: the isinstance
             # checks of model.py would misread it silently (docs/decisions/vendored-ossie.md).
             kind = f"{type(model).__module__}.{type(model).__qualname__}"
             raise TypeError(
-                f"model is a {kind}: pass what load_model returns, or an OssieDocument "
+                f"model is a {kind}: pass what load_model returns, or an OssieSemanticModel "
                 "of dactopus_ossie_clickhouse._vendor.ossie"
             )
         self.client = client
@@ -233,7 +233,7 @@ class Executor:
         hides beyond that. For the operator (`serve` prints it): the user never
         learns of a hidden object."""
 
-        def counts(model: OssieDocument) -> dict[str, int]:
+        def counts(model: OssieSemanticModel) -> dict[str, int]:
             return {
                 "datasets": len(model.datasets),
                 "fields": sum(len(d.fields or []) for d in model.datasets),
@@ -241,7 +241,7 @@ class Executor:
                 "relationships": len(model.relationships or []),
             }
 
-        def lost(before: OssieDocument, after: OssieDocument) -> dict[str, int]:
+        def lost(before: OssieSemanticModel, after: OssieSemanticModel) -> dict[str, int]:
             kept = counts(after)
             return {k: n - kept[k] for k, n in counts(before).items() if n > kept[k]}
 

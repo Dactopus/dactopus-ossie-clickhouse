@@ -1,9 +1,12 @@
+import re
+
 import pytest
 
 from dactopus_ossie_clickhouse._vendor.ossie import OssieDialectExpression, OssieExpression
 from dactopus_ossie_clickhouse.translate import (
     _CATALOG,
     _SIGNATURES,
+    ClickHouseText,
     _OssieParser,
     convert_format,
     parse,
@@ -17,7 +20,7 @@ from dactopus_ossie_clickhouse.translate import (
 
 def dialects(sql: str | None = None, **kw) -> OssieExpression:
     entries = [OssieDialectExpression(dialect=k, expression=v) for k, v in kw.items()]
-    return OssieExpression(sql=sql, dialects=entries or None)
+    return OssieExpression(sql=sql, nonportable_dialects=entries or None)
 
 
 def test_pick_prefers_ossie_sql_then_ansi():
@@ -203,7 +206,8 @@ def test_translate_uses_picked_dialect():
         # every operator under another is one operand, except the left one of its kind
         ("a OR b AND c", "a OR (b AND c)"),
         ("a - b - c + d", "(a - b - c) + d"),
-        ("x LIKE 'a!%' ESCAPE '!' AND y", "(x LIKE 'a!%' ESCAPE '!') AND y"),
+        # ESCAPE is ClickHouse's: Ossie SQL refuses it (test_ossie_sql_refuses_vendor_syntax)
+        (ClickHouseText("x LIKE 'a!%' ESCAPE '!' AND y"), "(x LIKE 'a!%' ESCAPE '!') AND y"),
         ("REGEXP_COUNT(s, 'a')", "countMatches(s, 'a')"),
         # ClickHouse's log has no base: log2 and log10, else LN(x) / LN(base)
         ("LOG(2, x)", "LOG2(x)"),
@@ -426,3 +430,49 @@ def test_nulls_in_within_group_change_nothing(ossie):
     # percentile skips NULLs, so the SQL is that of the item without it.
     without = ossie.replace(" NULLS LAST", "").replace(" NULLS FIRST", "")
     assert to_clickhouse(ossie) == to_clickhouse(without)
+
+
+# --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------
+
+VENDOR_SYNTAX = {
+    "x::int": "'::' casts",
+    "ARRAY[1, 2]": "'[...]' arrays",
+    "x[1]": "'[...]' arrays and subscripts",
+    "{'a': 1}": "'{...}' literals",
+    "x LIKE 'a!%' ESCAPE '!'": "LIKE ... ESCAPE",
+    "*": "'*' is only valid as the argument of a function call",
+    "t.*": "'*' is only valid as the argument of a function call",
+}
+
+
+@pytest.mark.parametrize("text", VENDOR_SYNTAX)
+def test_ossie_sql_refuses_vendor_syntax(text):
+    with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):
+        parse(text)
+    with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):
+        parse(text, question=True)
+
+
+@pytest.mark.parametrize("text", VENDOR_SYNTAX)
+def test_a_clickhouse_text_keeps_its_syntax(text):
+    # Read as the text says, then judged by whether the SQL sent is that text
+    # (clickhouse_problem); parse() does not refuse it for its form.
+    parse(ClickHouseText(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "COUNT(*)",
+        "COUNT(source.*)",
+        "a * b",
+        "'a::b'",
+        "'[a]'",
+        '"a[b]"',
+        "x -- a::b",
+        "ARRAY_SIZE(ARRAY(1, 2))",
+        "COUNT(*) FILTER (WHERE a > 1)",
+    ],
+)
+def test_ossie_sql_keeps_what_the_grammar_has(text):
+    parse(text)

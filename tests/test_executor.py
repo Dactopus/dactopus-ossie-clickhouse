@@ -11,7 +11,7 @@ import pytest
 from clickhouse_connect.driver.exceptions import OperationalError
 
 from dactopus_ossie_clickhouse import executor, load_model
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor, ServerFunctions
 from dactopus_ossie_clickhouse.model import overrides
@@ -272,13 +272,14 @@ def test_inlined_expressions_keep_their_precedence(ex, tmp_path):
     text = FIXTURE.read_text().replace(
         "      - name: country_code\n",
         "      - name: net\n"
-        "        expression: {dialects: [{dialect: ANSI_SQL, expression: amount - 5}]}\n"
+        "        expression:\n"
+        "          nonportable_dialects: [{dialect: ANSI_SQL, expression: amount - 5}]\n"
         "      - name: country_code\n",
         1,
     )
     text += (
         "  - name: avg_order\n"
-        "    expression: {dialects: [{dialect: ANSI_SQL, "
+        "    expression: {nonportable_dialects: [{dialect: ANSI_SQL, "
         "expression: SUM(orders.amount) / COUNT(orders.order_id)}]}\n"
     )
     p.write_text(text)
@@ -360,10 +361,11 @@ def test_backslash_in_a_column_name(ex, tmp_path):
         'version: "0.3.0.dev0"\nname: esc\ndatasets:\n'
         "  - name: esc\n    source: ossie_test.esc\n    fields:\n"
         "      - name: v\n"
-        "        expression: {dialects: [{dialect: ANSI_SQL, expression: '\"a\\x41\"'}]}\n"
+        "        expression:\n"
+        "          nonportable_dialects: [{dialect: ANSI_SQL, expression: '\"a\\x41\"'}]\n"
         "metrics:\n"
         "  - name: total\n"
-        "    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(esc.v)}]}\n"
+        "    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(esc.v)}]}\n"
     )
     r = Executor(ex.client, load_model(p)).execute(Query(metrics=("total",)))
     assert r.rows == [(2.0,)]
@@ -440,18 +442,18 @@ def test_functions_outside_the_spec_run_as_written_or_are_hidden(ex, tmp_path, c
     # server lacks: a misspelling and a combinator in the wrong case.
     text = FIXTURE.read_text().replace(
         "      - name: country_code\n",
-        "      - name: weekday\n        expression: {dialects: [{dialect: ANSI_SQL, "
+        "      - name: weekday\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, "
         "expression: DAYOFWEEK(toDate('2024-03-15'))}]}\n"
-        "      - name: label\n        expression: {dialects: [{dialect: ANSI_SQL, "
+        "      - name: label\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, "
         "expression: NO_SUCH_FUNCTION(order_id)}]}\n"
         "      - name: country_code\n",
         1,
     )
     text = text.replace(
         "metrics:\n",
-        "metrics:\n  - name: big\n    expression: {dialects: [{dialect: ANSI_SQL, "
+        "metrics:\n  - name: big\n    expression: {nonportable_dialects: [{dialect: ANSI_SQL, "
         'expression: "sumIf(orders.amount, orders.amount > 15)"}]}\n'
-        "  - name: big_upper\n    expression: {dialects: [{dialect: ANSI_SQL, "
+        "  - name: big_upper\n    expression: {nonportable_dialects: [{dialect: ANSI_SQL, "
         'expression: "SUMIF(orders.amount, orders.amount > 15)"}]}\n',
         1,
     )
@@ -501,15 +503,15 @@ def test_untranslatable_expressions_are_hidden_and_reported(ex, tmp_path, capsys
     bad = "REGEXP_COUNT(country_code, 'e', 1, 'i')"
     text = FIXTURE.read_text().replace(
         "      - name: country_code\n",
-        f"      - name: e_count\n        expression: {{dialects: [{{dialect: ANSI_SQL, "
+        f"      - name: e_count\n        expression: {{nonportable_dialects: [{{dialect: ANSI_SQL, "
         f'expression: "{bad}"}}]}}\n      - name: country_code\n',
         1,
     )
     text = text.replace(
         "metrics:\n",
-        "metrics:\n  - name: e_total\n    expression: {dialects: [{dialect: ANSI_SQL, "
+        "metrics:\n  - name: e_total\n    expression: {nonportable_dialects: [{dialect: ANSI_SQL, "
         "expression: SUM(orders.e_count)}]}\n  - name: bad_total\n    expression: "
-        f'{{dialects: [{{dialect: ANSI_SQL, expression: "SUM({bad})"}}]}}\n',
+        f'{{nonportable_dialects: [{{dialect: ANSI_SQL, expression: "SUM({bad})"}}]}}\n',
         1,
     )
     p = tmp_path / "untranslatable.yaml"
@@ -696,7 +698,7 @@ def test_window_desc_ranks_a_null_key_first_and_results_keep_nulls_last(tpcds):
         "year_rank_desc_last": "RANK() OVER (ORDER BY date_dim.d_year DESC NULLS LAST)",
     }.items():
         data["metrics"].append({"name": name, "expression": {"sql": text}})
-    ex = Executor(tpcds, OssieDocument.model_validate(data))
+    ex = Executor(tpcds, OssieSemanticModel.model_validate(data))
 
     q = Query(
         metrics=("total_sales", "year_rank_desc", "year_rank_asc", "year_rank_desc_last"),
@@ -732,8 +734,9 @@ def test_a_field_that_aggregates_is_hidden_and_reported(ex, tmp_path, capsys):
     text = FIXTURE.read_text().replace(
         "      - name: country_code\n",
         "".join(
-            f"      - name: {name}\n        expression: {{dialects: [{{dialect: ANSI_SQL, "
-            f'expression: "{expr}"}}]}}\n'
+            f"      - name: {name}\n        expression:\n"
+            f"          nonportable_dialects: [{{dialect: ANSI_SQL, "
+            f'expression: "{expr}"}}]\n'
             for name, expr in fields.items()
         )
         + "      - name: country_code\n",

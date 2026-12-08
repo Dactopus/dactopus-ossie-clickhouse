@@ -8,39 +8,39 @@ datasets:
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: region
-        expression: {dialects: [{dialect: ANSI_SQL, expression: region}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: region}]}
   - name: orders
     source: ossie_paths.orders
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: customer_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
       - name: status
-        expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: status}]}
   - name: lines
     source: ossie_paths.lines
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: order_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
       - name: amount
-        expression: {dialects: [{dialect: ANSI_SQL, expression: amount}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}
   - name: refunds
     source: ossie_paths.refunds
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: order_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
       - name: amount
-        expression: {dialects: [{dialect: ANSI_SQL, expression: amount}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}
 relationships:
   - name: lines_to_order
     from: lines
@@ -59,8 +59,8 @@ relationships:
     to_columns: [id]
 metrics:
   - name: line_amount
-    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(lines.amount)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(lines.amount)}]}
   - name: line_count
-    expression: {dialects: [{dialect: ANSI_SQL, expression: COUNT(lines.id)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: COUNT(lines.id)}]}
   - name: refund_amount
-    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(refunds.amount)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(refunds.amount)}]}

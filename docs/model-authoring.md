@@ -158,7 +158,7 @@ relationship never reach source columns: `source.column` in one is refused.
 ## Expressions
 
 Each field and metric carries its expression in `sql`, the spec's
-portable form in OSSIE_SQL_2026, or in `dialects`, or both. `sql` is read
+portable form in OSSIE_SQL_2026, or in `nonportable_dialects`, or both. `sql` is read
 first and wins over an `OSSIE_SQL_2026` entry, as the spec says; without
 it, an `OSSIE_SQL_2026` entry is read, then `ANSI_SQL`, which the spec
 leaves opaque and this executor reads as OSSIE_SQL_2026, then

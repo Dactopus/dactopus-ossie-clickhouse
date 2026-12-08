@@ -11,81 +11,81 @@ datasets:
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: name
-        expression: {dialects: [{dialect: ANSI_SQL, expression: name}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: name}]}
       - name: region
-        expression: {dialects: [{dialect: ANSI_SQL, expression: region}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: region}]}
   - name: orders
     source: ossie_semi.orders
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: customer_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
       - name: status
-        expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: status}]}
       - name: total
-        expression: {dialects: [{dialect: ANSI_SQL, expression: total}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: total}]}
   - name: lines
     source: ossie_semi.lines
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: order_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
       - name: item_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: item_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: item_id}]}
       - name: qty
-        expression: {dialects: [{dialect: ANSI_SQL, expression: qty}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: qty}]}
   - name: items
     source: ossie_semi.items
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: category
-        expression: {dialects: [{dialect: ANSI_SQL, expression: category}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: category}]}
   - name: item_tags
     source: ossie_semi.item_tags
     primary_key: [item_id, tag]
     fields:
       - name: item_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: item_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: item_id}]}
       - name: tag
-        expression: {dialects: [{dialect: ANSI_SQL, expression: tag}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: tag}]}
   - name: customer_tags
     source: ossie_semi.customer_tags
     primary_key: [customer_id, tag]
     fields:
       - name: customer_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
       - name: tag
-        expression: {dialects: [{dialect: ANSI_SQL, expression: tag}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: tag}]}
   - name: accounts
     source: ossie_semi.accounts
     primary_key: [tenant, account]
     fields:
       - name: tenant
-        expression: {dialects: [{dialect: ANSI_SQL, expression: tenant}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: tenant}]}
       - name: account
-        expression: {dialects: [{dialect: ANSI_SQL, expression: account}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account}]}
       - name: plan
-        expression: {dialects: [{dialect: ANSI_SQL, expression: plan}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: plan}]}
   - name: logins
     source: ossie_semi.logins
     primary_key: [id]
     fields:
       - name: id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
       - name: tenant
-        expression: {dialects: [{dialect: ANSI_SQL, expression: tenant}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: tenant}]}
       - name: account
-        expression: {dialects: [{dialect: ANSI_SQL, expression: account}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account}]}
       - name: day
-        expression: {dialects: [{dialect: ANSI_SQL, expression: day}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: day}]}
 relationships:
   - name: orders_to_customer
     from: orders
@@ -119,12 +119,12 @@ relationships:
     to_columns: [tenant, account]
 metrics:
   - name: customer_count
-    expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(customers.name)"}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(customers.name)"}]}
   - name: order_count
-    expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(orders.id)"}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(orders.id)"}]}
   - name: line_count
-    expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(lines.id)"}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(lines.id)"}]}
   - name: account_count
-    expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(accounts.plan)"}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(accounts.plan)"}]}
   - name: paid_customers
-    expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(customers.name) FILTER (WHERE orders.status = 'paid')"}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: "COUNT(customers.name) FILTER (WHERE orders.status = 'paid')"}]}

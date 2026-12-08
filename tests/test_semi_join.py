@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from dactopus_ossie_clickhouse import load_model
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.planner import Catalog, PlanError, Planner, Query, TableInfo
 
@@ -356,7 +356,7 @@ def _renamed(query: Query) -> Query:
     return replace(query, filters=tuple(filters))
 
 
-def _keys_renamed() -> OssieDocument:
+def _keys_renamed() -> OssieSemanticModel:
     """MODEL with every field a key or relationship names renamed (id to id_key), and
     orders.customer_id read through an expression: keys and relationships name
     fields, not columns (spec, "Name Resolution"), so the SQL reads the columns the
@@ -372,13 +372,13 @@ def _keys_renamed() -> OssieDocument:
         r["from_columns"] = [f"{c}_key" for c in r["from_columns"]]
         r["to_columns"] = [f"{c}_key" for c in r["to_columns"]]
     for m in data["metrics"]:
-        for d in m["expression"]["dialects"]:
+        for d in m["expression"]["nonportable_dialects"]:
             for ds, c in named:
                 d["expression"] = re.sub(rf"\b{ds}\.{c}\b", f"{ds}.{c}_key", d["expression"])
     orders = next(d for d in data["datasets"] if d["name"] == "orders")
     customer = next(f for f in orders["fields"] if f["name"] == "customer_id_key")
-    customer["expression"]["dialects"][0]["expression"] = "customer_id + 0"
-    return OssieDocument.model_validate(data)
+    customer["expression"]["nonportable_dialects"][0]["expression"] = "customer_id + 0"
+    return OssieSemanticModel.model_validate(data)
 
 
 @pytest.mark.parametrize(("query", "gold"), CASES)
@@ -567,7 +567,7 @@ def _with_refunds() -> Planner:
                 "to_columns": ["id"],
             }
         )
-    return Planner(OssieDocument.model_validate(m))
+    return Planner(OssieSemanticModel.model_validate(m))
 
 
 def _with_favorites(*, drop_lines_to_order: bool = False) -> Planner:
@@ -593,7 +593,7 @@ def _with_favorites(*, drop_lines_to_order: bool = False) -> Planner:
         )
     if drop_lines_to_order:
         m["relationships"] = [r for r in m["relationships"] if r["name"] != "lines_to_order"]
-    return Planner(OssieDocument.model_validate(m))
+    return Planner(OssieSemanticModel.model_validate(m))
 
 
 def test_a_named_fact_that_meets_the_root_at_a_shared_dataset_carries_the_filter():
@@ -632,7 +632,7 @@ def _with_line_promos(planner: Planner | None = None) -> Planner:
             "to_columns": ["id"],
         }
     )
-    return Planner(OssieDocument.model_validate(m))
+    return Planner(OssieSemanticModel.model_validate(m))
 
 
 @pytest.mark.parametrize(
@@ -710,7 +710,7 @@ def _with_returns(primary_key: list[str] | None) -> Planner:
             "to_columns": ["id"],
         }
     )
-    return Planner(OssieDocument.model_validate(m))
+    return Planner(OssieSemanticModel.model_validate(m))
 
 
 DAMAGED = Query(("order_count",), (), ("returns.reason = 'damaged'",))
@@ -789,9 +789,12 @@ def _variant(*relationships: dict, metrics: dict | None = None) -> Planner:
     m["relationships"] += list(relationships)
     for name, e in (metrics or {}).items():
         m["metrics"].append(
-            {"name": name, "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": e}]}}
+            {
+                "name": name,
+                "expression": {"nonportable_dialects": [{"dialect": "ANSI_SQL", "expression": e}]},
+            }
         )
-    return Planner(OssieDocument.model_validate(m))
+    return Planner(OssieSemanticModel.model_validate(m))
 
 
 @pytest.mark.parametrize(

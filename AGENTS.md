@@ -71,7 +71,7 @@ The vendored Ossie package:
   upstream's at the commit in `_vendor/vendor.txt`, changed only by
   `scripts/vendor_ossie.py`; never edit it by hand (CI checks).
 - Do not write a model loader. A file is read with
-  `OssieDocument.from_ossie_yaml` or `from_ossie_json`; `model_validate`
+  `OssieSemanticModel.from_ossie_yaml` or `from_ossie_json`; `model_validate`
   is for a document built in Python. `load_model` combines several files
   as a union; a name in two files is an error, never a merge.
 - The supported Ossie schema version is pinned (`0.3.0.dev0`) and checked

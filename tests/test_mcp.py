@@ -89,13 +89,13 @@ def test_a_datasets_metric_is_named_as_a_question_asks_for_it():
 
 
 def test_ai_context_forms():
-    from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 
     data = MODEL.model_dump(by_alias=True)
     data["ai_context"] = "plain text instructions"
     metric = next(m for m in data["metrics"] if m["name"] == "total_sales")
     metric["ai_context"] = {"instructions": "sum, never average", "examples": ["sales by brand"]}
-    m = OssieDocument.model_validate(data)
+    m = OssieSemanticModel.model_validate(data)
     assert summary(m)["instructions"] == "plain text instructions"
     d = describe(m, "total_sales")
     assert d["instructions"] == "sum, never average" and d["examples"] == ["sales by brand"]
@@ -123,12 +123,12 @@ def test_instructions_carry_the_model_instructions():
 def test_describe_shows_the_expression_the_planner_runs():
     data = MODEL.model_dump(by_alias=True)
     metric = next(m for m in data["metrics"] if m["name"] == "total_sales")
-    metric["expression"]["dialects"] = [
+    metric["expression"]["nonportable_dialects"] = [
         {"dialect": "SNOWFLAKE", "expression": "SUM(store_sales.ss_ext_sales_price):snow"}
     ]
-    from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+    from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 
-    m = describe(OssieDocument.model_validate(data), "total_sales")
+    m = describe(OssieSemanticModel.model_validate(data), "total_sales")
     assert m["expression"] == "SUM(store_sales.ss_ext_sales_price)"
 
 

@@ -33,7 +33,7 @@ ROWS = (
     "(4, NULL, '00:00:00', '2024-03-15 00:00:00', '2024-03-15 00:00:00', "
     "'2024-03-15 00:00:00', '2024-03-15')"
 )
-EXPRESSION = "{{dialects: [{{dialect: ANSI_SQL, expression: {}}}]}}"
+EXPRESSION = "{{nonportable_dialects: [{{dialect: ANSI_SQL, expression: {}}}]}}"
 FIELDS = "".join(
     f"      - name: {c}\n        expression: {EXPRESSION.format(c)}\n" for c in ("id", *COLUMNS)
 )
@@ -46,7 +46,7 @@ datasets:
     fields:
 {FIELDS}metrics:
   - name: rows
-    expression: {{dialects: [{{dialect: ANSI_SQL, expression: COUNT(v.id)}}]}}
+    expression: {{nonportable_dialects: [{{dialect: ANSI_SQL, expression: COUNT(v.id)}}]}}
 """
 DIMENSIONS = tuple(f"v.{c}" for c in ("id", *COLUMNS))
 

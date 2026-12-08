@@ -24,6 +24,20 @@ upgrade.
 - Name the metric in a question that calls a server function `metric(...)`
   in a filter or in a metric expression: it was sent to ClickHouse and
   answered, and is now refused. A question writes Ossie SQL only.
+- Rename the `dialects` key of an expression to `nonportable_dialects` in
+  a model, as Ossie 0.3.0 does
+  ([apache/ossie#817](https://github.com/apache/ossie/pull/817)): a model
+  with the old key does not load, and the message names each expression
+  and the new key.
+- Write `CAST(x AS type)` for `x::type` and `arrayElement(x, i)` for
+  `x[i]` (the index counts from 1), put `ARRAY[...]` and
+  `x LIKE ... ESCAPE ...` in a `CLICKHOUSE` text of the expression, and
+  drop `{...}`, a bare `*` and `t.*`: Ossie SQL no longer reads them,
+  because the spec's grammar has none of them
+  ([apache/ossie#841](https://github.com/apache/ossie/pull/841)). A field
+  or metric that writes one is hidden, with every metric and question
+  over it, and `validate` names it; a question that writes one is
+  refused. A `CLICKHOUSE` text is not affected. `COUNT(*)` stays.
 
 ## 0.19.0
 

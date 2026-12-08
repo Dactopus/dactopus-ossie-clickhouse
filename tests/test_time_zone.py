@@ -15,7 +15,7 @@ from dactopus_ossie_clickhouse import load_model
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.planner import Query
 
-EXPRESSION = "{{dialects: [{{dialect: ANSI_SQL, expression: {}}}]}}"
+EXPRESSION = "{{nonportable_dialects: [{{dialect: ANSI_SQL, expression: {}}}]}}"
 METRICS = {
     "events": "COUNT(e.id)",
     "now_here": "CURRENT_TIMESTAMP",

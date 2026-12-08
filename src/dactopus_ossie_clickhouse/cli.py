@@ -12,7 +12,7 @@ from decimal import Decimal
 import yaml
 from clickhouse_connect.driver.exceptions import ClickHouseError
 
-from dactopus_ossie_clickhouse._vendor.ossie import OssieDocument
+from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.access import Policy
 from dactopus_ossie_clickhouse.executor import Executor, connect
 from dactopus_ossie_clickhouse.model import ModelError, all_metrics, join_problems, load_model
@@ -96,7 +96,7 @@ def _names(args: argparse.Namespace) -> str:
     return ", ".join(args.model)
 
 
-def _load(args: argparse.Namespace) -> OssieDocument:
+def _load(args: argparse.Namespace) -> OssieSemanticModel:
     # The deployment's zone: its data was built there, whatever a shared model names.
     # An empty variable is unset; an empty --time-zone is a wrong name, refused.
     zone = args.time_zone

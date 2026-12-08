@@ -8,11 +8,11 @@ datasets:
     primary_key: [order_id]
     fields:
       - name: order_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
       - name: amount
-        expression: {dialects: [{dialect: ANSI_SQL, expression: amount}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}
       - name: country_code
-        expression: {dialects: [{dialect: ANSI_SQL, expression: country_code}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: country_code}]}
   - name: orders_raw
     source: ossie_test.orders
     primary_key: [order_id]
@@ -21,17 +21,17 @@ datasets:
         data: {dedup: none}
     fields:
       - name: order_id
-        expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}
       - name: amount
-        expression: {dialects: [{dialect: ANSI_SQL, expression: amount}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: amount}]}
   - name: country
     source: ossie_test.country
     primary_key: [code]
     fields:
       - name: code
-        expression: {dialects: [{dialect: ANSI_SQL, expression: code}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: code}]}
       - name: name
-        expression: {dialects: [{dialect: ANSI_SQL, expression: name}]}
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: name}]}
 relationships:
   - name: orders_to_country
     from: orders
@@ -40,11 +40,11 @@ relationships:
     to_columns: [code]
 metrics:
   - name: revenue
-    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(orders.amount)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(orders.amount)}]}
   - name: raw_revenue
-    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(orders_raw.amount)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(orders_raw.amount)}]}
   - name: spread
-    expression: {dialects: [{dialect: ANSI_SQL, expression: STDDEV(orders.amount)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: STDDEV(orders.amount)}]}
   - name: zero_ratio
     description: Divides by a float zero; ClickHouse answers inf, not NULL.
-    expression: {dialects: [{dialect: ANSI_SQL, expression: SUM(orders.amount) / SUM(orders.amount * 0)}]}
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(orders.amount) / SUM(orders.amount * 0)}]}

@@ -17,7 +17,10 @@ upgrade.
 - Expect a relationship that declares `cardinality: OneToMany` to be joined
   from `to` to `from`, as the spec's Layer 3 defines a step
   ([apache/ossie#794](https://github.com/apache/ossie/pull/794)). It was
-  refused before. A question for the `to` dataset's metric by a field of
+  refused unless `to_columns` covered a key of `to`; such a relationship,
+  really one to one, now joins only from `to` to `from`, so declare it
+  `OneToOne` to keep the join from `from` to `to`. A question for the `to`
+  dataset's metric by a field of
   `from` now answers with a `LEFT JOIN` from `to`.
   `from` never joins `to`: a metric of `from` by a field of `to` is
   answered as it is for a relationship declared from `to` as `ManyToOne`.
@@ -29,8 +32,17 @@ upgrade.
   its end to have a key that its columns cover: `to_columns` for the step to
   `to`, `from_columns` for the step to `from`. `validate` reports a
   direction that has none, and only that direction is lost. A question with
-  a metric starts from the dataset of the metric. A question of dimensions
-  of both datasets and no metric is refused as ambiguous: add a metric.
+  a metric starts from the dataset its aggregates take arguments from; a
+  `FILTER` that reads the other dataset does not move it. A question with no
+  metric starts from the dataset of its dimension, and one with dimensions
+  of both datasets and no metric is refused as ambiguous: add a metric of
+  one of them. The step from `to` to `from` can give `from` a second path,
+  and a question that could use either is now refused as ambiguous, even if
+  one path is shorter (spec section 4). A model that relates `orders` to
+  `customers` and also `orders` to `profiles`, with `profiles` one to one
+  with `customers`, gives `orders` two paths to `customers`: `orders` by a
+  field of `customers` is refused, and the message names the step that runs
+  from `to` to `from`.
 - Read `validate` messages for `OneToMany` and `OneToOne` relationships
   anew: they name the side where a step ends and the columns that must
   cover its key, and no longer say that the executor joins only from `from`

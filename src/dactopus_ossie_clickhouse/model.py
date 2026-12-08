@@ -451,24 +451,42 @@ def relationship_steps(r: OssieRelationship, datasets: Mapping[str, OssieDataset
     ]
 
 
-def steps(doc: OssieSemanticModel) -> list[Step]:
-    """The steps a planner walks, in the model's order. A self-relationship gives none
-    (spec, Layer 3 section 4). A OneToOne relationship whose one side has a
-    problem gives only the other step: one side's missing key does not take away
-    the other direction. A step that fails and has no such partner stays, and the
-    planner refuses a question that crosses it with the problem."""
+def _joinable(doc: OssieSemanticModel) -> tuple[dict[str, OssieDataset], list[OssieRelationship]]:
+    """The datasets of ``doc`` by upper-cased name and the relationships a question can
+    cross: both datasets are there, and it is no self-relationship (spec, Layer 3
+    section 4: it takes no part in paths)."""
     datasets = {d.name.upper(): d for d in doc.datasets}
-    out = []
-    for r in doc.relationships or []:
-        if r.from_dataset.upper() not in datasets or r.to.upper() not in datasets:
-            continue
-        if r.from_dataset.upper() == r.to.upper():
-            continue
+    return datasets, [
+        r
+        for r in doc.relationships or []
+        if r.from_dataset.upper() in datasets
+        and r.to.upper() in datasets
+        and r.from_dataset.upper() != r.to.upper()
+    ]
+
+
+def split_steps(doc: OssieSemanticModel) -> tuple[list[Step], list[Step]]:
+    """The steps a planner walks, in the model's order, and the ones it set aside. A
+    self-relationship gives none. A OneToOne relationship whose one side has a
+    problem gives only the other step: one side's missing key does not take away
+    the other direction, and the step set aside is returned apart, with its problem,
+    for the planner to name when a question needed it. A step that fails and has no
+    such partner stays, and the planner refuses a question that crosses it with the
+    problem."""
+    datasets, relationships = _joinable(doc)
+    kept, set_aside = [], []
+    for r in relationships:
         found = relationship_steps(r, datasets)
         if len(found) == 2 and sum(s.problem is None for s in found) == 1:
+            set_aside.extend(s for s in found if s.problem)
             found = [s for s in found if s.problem is None]
-        out.extend(found)
-    return out
+        kept.extend(found)
+    return kept, set_aside
+
+
+def steps(doc: OssieSemanticModel) -> list[Step]:
+    """The steps a planner walks, in the model's order (split_steps)."""
+    return split_steps(doc)[0]
 
 
 def _step_problem(
@@ -518,16 +536,8 @@ def join_problems(doc: OssieSemanticModel) -> list[str]:
     """The problem of every step of every relationship; the planner refuses a question
     that crosses one of these at query time. A self-relationship has none: it gives no
     step, so no question can cross it."""
-    datasets = {d.name.upper(): d for d in doc.datasets}
-    return [
-        s.problem
-        for r in doc.relationships or []
-        if r.from_dataset.upper() in datasets
-        and r.to.upper() in datasets
-        and r.from_dataset.upper() != r.to.upper()
-        for s in relationship_steps(r, datasets)
-        if s.problem
-    ]
+    datasets, relationships = _joinable(doc)
+    return [s.problem for r in relationships for s in relationship_steps(r, datasets) if s.problem]
 
 
 def _unknown_fields(names: list[str], ds: OssieDataset) -> list[str]:

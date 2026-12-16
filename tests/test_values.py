@@ -76,7 +76,7 @@ def shown(clickhouse, model):
     return Executor(clickhouse, load_model(model)).execute(Query((), DIMENSIONS)).shown_rows()
 
 
-def test_values_read_as_jsonckhouse_prints_them(clickhouse, shown):
+def test_values_read_as_clickhouse_prints_them(clickhouse, shown):
     # A DateTime gets its offset from UTC, which ClickHouse's text leaves out.
     text = ", ".join(
         f"concat(toString({c}), {_offset_sql(c)})" if t.startswith("DateTime") else f"toString({c})"

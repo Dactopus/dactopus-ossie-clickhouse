@@ -531,6 +531,13 @@ def test_a_clickhouse_chain_the_executor_would_group_otherwise_is_refused(text):
     [
         ("dayofyear(created_at) = 1 = flag", "toDayOfYear(created_at)"),
         ("a IS NULL = dayofyear(b)", "toDayOfYear(b)"),
+        # the items of IN are in parentheses and a BETWEEN bound is read from the left in
+        # both: an IS there is no regrouping
+        ("dayofyear(c) IN (x IS NULL, 1)", "toDayOfYear(c)"),
+        ("dayofyear(c) NOT IN (x IS NULL, 1)", "toDayOfYear(c)"),
+        ("dayofyear(c) BETWEEN a AND b IS NULL", "toDayOfYear(c)"),
+        ("dayofyear(c) BETWEEN (a) AND (b IS NULL)", "toDayOfYear(c)"),
+        ("dayofyear(c) LIKE d IS NULL", "toDayOfYear(c)"),
     ],
 )
 def test_a_harmless_clickhouse_chain_with_another_rewrite_gets_the_ordinary_message(

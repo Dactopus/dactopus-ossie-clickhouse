@@ -39,10 +39,26 @@ so a table replicated from Postgres as `orders$v2` needs no quotes. A
 backslash is not accepted in a source, quoted or not, nor `--`, `/*` or
 `;` outside quotes; `validate --url` names such a source.
 
-A three-part `database.schema.table` is accepted and the middle part
-dropped, since ClickHouse has no schema level; this is what lets a model
-written for another warehouse run unchanged. A query as a source is not
-supported.
+`source` is a string, as above, or an object (the spec's structured source):
+
+```yaml
+source:
+  kind: table
+  identifier: [analytics, orders]
+```
+
+`identifier` lists the parts, a table or a database and a table, and each
+part is one name as stored: a dot, a space or a quote inside it is part of
+the name, with no quoting to write. Only `kind: table` is read; another
+kind is refused, naming it. A query as a source is not supported.
+
+ClickHouse has a database and a table and no schema level between them, so
+a source of three parts, `database.schema.table` or an `identifier` of
+three, is refused in both forms, and the error says to drop the schema:
+`validate` reports the dataset, and a question that reads it is refused.
+Earlier versions dropped the middle part silently, which read a table the
+model did not name. Write `database.table`, or the table alone to read the
+connection's database.
 
 ## Keys decide which joins are allowed
 

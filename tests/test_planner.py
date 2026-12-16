@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from dactopus_ossie_clickhouse import load_model
+from dactopus_ossie_clickhouse._vendor.ossie import OssieTableSource
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.planner import (
     Catalog,
@@ -25,7 +26,7 @@ SETTINGS = (
 
 
 def test_source_table():
-    assert source_table("tpcds.public.store_sales").sql() == "tpcds.store_sales"
+    assert source_table("tpcds.store_sales").sql() == "tpcds.store_sales"
     assert source_table("db.t").sql() == "db.t"
     assert source_table("t").sql() == "t"
     assert source_table("db.select").sql(dialect="clickhouse") == "db.select"
@@ -36,6 +37,52 @@ def test_source_table():
     assert source_table('"my db".t$x').sql(dialect="clickhouse") == '"my db"."t$x"'
     assert source_table("`shop`.t#1").sql(dialect="clickhouse") == '"shop"."t#1"'
     assert source_table("  db.t ").sql() == "db.t"
+
+
+def table_source(*parts: str, kind: str = "table") -> OssieTableSource:
+    return OssieTableSource.model_construct(kind=kind, identifier=list(parts))
+
+
+def test_source_table_of_an_object():
+    """`kind: table` and an identifier of one or two parts read as the string form does, but
+    each part is one name as stored: quoted in the SQL, a dot inside it literal."""
+    assert source_table(table_source("db", "t")).sql(dialect="clickhouse") == '"db"."t"'
+    assert source_table(table_source("t")).sql(dialect="clickhouse") == '"t"'
+    one = source_table(table_source("db", "a.b"))
+    assert (one.db, one.name) == ("db", "a.b")
+    assert one.sql(dialect="clickhouse") == '"db"."a.b"'
+    assert source_name(table_source("db", "a.b")) == "db.a.b"
+    # A part that is a keyword, holds a quote or looks like a query is the name it spells.
+    assert source_table(table_source("db", 'x"y')).sql(dialect="clickhouse") == '"db"."x""y"'
+    assert source_table(table_source("select")).name == "select"
+    assert source_table(table_source("db", "SELECT 1")).name == "SELECT 1"
+
+
+@pytest.mark.parametrize(
+    "source, shown",
+    [
+        ("tpcds.public.store_sales", "'tpcds.public.store_sales'"),
+        ("`a`.`b`.`c`", "'`a`.`b`.`c`'"),
+        ("a.b.c.d", "'a.b.c.d'"),
+        (table_source("tpcds", "public", "store_sales"), "'tpcds.public.store_sales'"),
+        (table_source("a", "b.c", "d"), "'a.\"b.c\".d'"),
+    ],
+)
+def test_a_source_of_three_parts_or_more_is_refused(source, shown):
+    """ClickHouse has a database and a table. A source with a part more is refused in both
+    forms, never read with the middle part dropped, as it was before 0.14 (UPGRADING.md)."""
+    with pytest.raises(PlanError) as e:
+        source_table(source)
+    message = str(e.value)
+    assert message.startswith("ClickHouse has only a database and a table: drop the schema")
+    assert f"from source {shown}" in message and "leaving 'database.table'" in message
+
+
+def test_a_source_kind_other_than_a_table_is_refused():
+    """The vendored schema accepts `kind: table` only, so a document naming another kind
+    never loads; a model built in Python with one is refused by the planner, naming it."""
+    with pytest.raises(PlanError, match=r"source kind 'view' is not supported, only 'table'"):
+        source_table(table_source("db", "t", kind="view"))
 
 
 @pytest.mark.parametrize(
@@ -66,7 +113,6 @@ def test_query_source_refused(source):
         "db.",
         ".t",
         "db..t",
-        "a.b.c.d",
         "`db`.``",
         "`db`.``.t",
         "db.x`y`",
@@ -94,7 +140,7 @@ def test_garbled_source_refused(source):
         ("`shop`.`orders`", "shop", "orders"),  # as dbt-clickhouse writes it
         ("`my.db`.`orders`", "my.db", "orders"),
         ('"Sales DB".orders', "Sales DB", "orders"),
-        ('`a`."b.c".`t`', "a", "t"),
+        ('`a`."b.c"', "a", "b.c"),
         ('"a""b".`c``d`', 'a"b', "c`d"),
         ("`x (1)`.`t--1;`", "x (1)", "t--1;"),
     ],

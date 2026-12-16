@@ -30,6 +30,7 @@ from dactopus_ossie_clickhouse.planner import (
     Query,
     TableInfo,
     source_table,
+    source_text,
     unanswerable_metrics,
 )
 from dactopus_ossie_clickhouse.translate import (
@@ -462,16 +463,16 @@ class Executor:
             if info is None:
                 try:
                     source_table(ds.source)
-                    why = f"source {ds.source!r} not found in ClickHouse"
+                    why = f"source {source_text(ds.source)!r} not found in ClickHouse"
                 except PlanError as e:
                     why = str(e)
                 problems.append(f"dataset {ds.name!r}: {why}")
                 continue
             if ds.name in self.undecided:
                 problems.append(
-                    f"dataset {ds.name!r}: {ds.source} reads a table this user cannot see "
-                    "(or, before ClickHouse 26.6, a view's target), so whether it keeps row "
-                    "versions is unknown and it is read without "
+                    f"dataset {ds.name!r}: {source_text(ds.source)} reads a table this user "
+                    "cannot see (or, before ClickHouse 26.6, a view's target), so whether it "
+                    "keeps row versions is unknown and it is read without "
                     'FINAL; set "dedup" to "final" or "none" (see docs/model-authoring.md)'
                 )
             # Keys and relationships name fields (load_model checks), so their
@@ -488,7 +489,8 @@ class Executor:
             for col, where in needed.items():
                 if col not in info.columns:
                     problems.append(
-                        f"dataset {ds.name!r}: column {col!r} ({where}) not in {ds.source}"
+                        f"dataset {ds.name!r}: column {col!r} ({where}) not in "
+                        f"{source_text(ds.source)}"
                     )
         zone = time_zone(self.full_model)
         try:

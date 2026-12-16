@@ -125,7 +125,7 @@ def _read(path: Path, label: str) -> OssieSemanticModel:
     try:
         return parse(text)
     except ValidationError as e:
-        raise ModelError([label + _format(err) for err in e.errors()]) from e
+        raise ModelError([label + _format(err) for err in _relevant(e.errors())]) from e
     except (json.JSONDecodeError, yaml.YAMLError) as e:
         raise ModelError([f"cannot read {path}: {e}"]) from e
     except ValueError as e:  # a document rule, with the paths that break it
@@ -656,6 +656,16 @@ def _dialect_check(what: str, expression: OssieExpression) -> list[str]:
     ]
 
 
+def _relevant(errors: list[dict]) -> list[dict]:
+    """The errors of a document, without the one a union of the schema adds: a `source`
+    that is an object is also checked as a string, and fails that check by being no string."""
+    return [
+        err
+        for err in errors
+        if not (err["loc"][-2:] == ("source", "constrained-str") and isinstance(err["input"], dict))
+    ]
+
+
 def _format(err: dict) -> str:
     if err["loc"] == ("version",) and err["type"] == "literal_error":
         # pydantic says only what it expected; say what this build supports.
@@ -664,6 +674,9 @@ def _format(err: dict) -> str:
         # An empty file or a list; pydantic's message names the SDK class.
         return "document: top level must be a mapping"
     loc = ".".join(str(p) for p in err["loc"]) or "document"
+    if err["loc"][-3:] == ("source", "OssieTableSource", "kind") and err["type"] == "literal_error":
+        # A source of another kind than a table, say a query: what ClickHouse reads is a table.
+        return f"{loc}: source kind {err['input']!r} is not supported, only 'table'"
     if err["loc"][-1:] == ("custom_extensions",) and err["type"] == "extra_forbidden":
         # The name before apache/ossie#522; the version did not change with it.
         return f"{loc}: renamed nonportable_extensions, with data an object (apache/ossie#522)"

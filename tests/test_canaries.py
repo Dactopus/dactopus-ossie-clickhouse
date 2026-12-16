@@ -108,6 +108,43 @@ def test_sqlglot_parses_parametric_call_as_aliases():
     )
 
 
+_NESTING = (exp.EQ, exp.Paren, exp.Not, exp.Is, exp.In)
+
+
+def _nesting(node: exp.Expr) -> str:
+    """The comparisons, IS, IN, NOT and parentheses of ``node`` that hold one another."""
+    inner = [
+        _nesting(v) for k in ("this", "expression") if isinstance(v := node.args.get(k), _NESTING)
+    ]
+    return type(node).__name__ + (f"({', '.join(inner)})" if inner else "")
+
+
+@pytest.mark.parametrize(
+    ("text", "shape"),
+    [
+        ("a = b = c", "EQ(EQ)"),
+        ("FALSE = NULL IS NULL", "EQ(Paren(Is))"),
+        ("x IS NOT NULL = TRUE", "EQ(Paren(Not(Is)))"),
+        ("x NOT IN (1, 2) = TRUE", "EQ(Not(In))"),
+        ("FALSE = (NULL IS NULL)", "EQ(Paren(Is))"),
+        ("x = y NOT IN (1, 2)", "EQ(Not(In))"),
+    ],
+)
+def test_sqlglot_reads_a_chain_from_the_left_with_parentheses_of_its_own(text, shape):
+    # `FALSE = NULL IS NULL` and `FALSE = (NULL IS NULL)` give the same tree but for
+    # `meta["written"]`, which the parser sets on the author's.
+    tree = sqlglot.parse_one(text, read=OssieSQL)
+    assert _nesting(tree) == shape, (
+        f"SQLGlot {sqlglot.__version__} reads {text!r} as {_nesting(tree)}: check "
+        "_chain_problem and _OssieParser._parse_paren in translate.py"
+    )
+    written = [n.meta.get("written", False) for n in tree.find_all(exp.Paren)]
+    assert written == ([True] if "(" in text.replace("(1, 2)", "") else [False] * len(written)), (
+        f"SQLGlot {sqlglot.__version__}: the Parens of {text!r} are {written}: check "
+        "_OssieParser._parse_paren in translate.py"
+    )
+
+
 def test_ossie_schema_version():
     version = OssieSemanticModel.model_fields["version"].default
     assert version == SUPPORTED_VERSION, (

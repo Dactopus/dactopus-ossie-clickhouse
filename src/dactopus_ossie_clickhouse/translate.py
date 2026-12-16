@@ -254,6 +254,15 @@ class _OssieParser(Parser):
         self._retreat(index)
         return super()._parse_position(haystack_first)
 
+    def _parse_paren(self):
+        # SQLGlot also puts a Paren of its own around an operand it reorders, as in
+        # `FALSE = NULL IS NULL` and `x IS NOT NULL = TRUE`. parse() refuses a comparison
+        # under another unless the author wrote parentheses, so mark the author's.
+        node = super()._parse_paren()
+        if isinstance(node, exp.Paren):
+            node.meta["written"] = True
+        return node
+
     def _parse_ordered(self, parse_method=None):
         ordered = super()._parse_ordered(parse_method)
         # The spec allows NULLS FIRST | LAST in a window's ORDER BY only; parse() checks
@@ -527,6 +536,37 @@ def unwindowed_aggregate(
     return None
 
 
+# The grammar's predicates (core-spec/grammar/OssieExpression.g4), whose operands are value
+# expressions: a predicate under another needs parentheses (apache/ossie#1038).
+_PREDICATES = (
+    exp.EQ, exp.NEQ, exp.LT, exp.LTE, exp.GT, exp.GTE, exp.NullSafeEQ, exp.NullSafeNEQ,
+    exp.Between, exp.In, exp.Like, exp.ILike, exp.Is,
+)  # fmt: skip
+
+
+def _chain_problem(node: exp.Expression) -> str | None:
+    """A comparison, IS, IN, BETWEEN or LIKE with another one for an operand that the
+    author did not parenthesize, as `a = b = c`, or None.
+
+    SQLGlot reads them from the left. It wraps `NOT` around `x NOT IN (...)` and a Paren of
+    its own around `NULL IS NULL` in `FALSE = NULL IS NULL`; both are looked through, the
+    parentheses the author wrote (`meta["written"]`) are not."""
+    if not isinstance(node, _PREDICATES):
+        return None
+    if isinstance(node, exp.Between):
+        operands = [node.this, node.args.get("low"), node.args.get("high")]
+    else:
+        operands = [node.this, node.args.get("expression"), *node.args.get("expressions", [])]
+    for operand in operands:
+        while isinstance(operand, exp.Not) or (
+            isinstance(operand, exp.Paren) and "written" not in operand.meta
+        ):
+            operand = operand.this
+        if isinstance(operand, _PREDICATES):
+            return "comparisons do not chain; parenthesize one, as in (a = b) = c"
+    return None
+
+
 def _shape_problem(node: exp.Expression) -> str | None:
     """Spec shapes an argument count cannot express."""
     # SQLGlot reads ClickHouse's quantile(0.5)(x) as quantile(0.5) AS (x): SQL that
@@ -788,6 +828,10 @@ def parse(
                 where = "question" if in_question else "field" if field else "metric"
                 raise ValueError(f"{metric_refusal(node, where)}: {expression!r}")
             node.meta["vendor_call"] = True
+        # ClickHouse chains from the left as SQLGlot does, so a CLICKHOUSE text that chains
+        # is sent as it reads there (clickhouse_problem compares the two).
+        if not isinstance(expression, ClickHouseText) and (problem := _chain_problem(node)):
+            raise ValueError(f"{problem}: {expression!r}")
         # A CLICKHOUSE text is ClickHouse's dateDiff, which takes a quoted unit and more
         # units than the spec's, and is sent as written (clickhouse_problem).
         if isinstance(node, exp.DateDiff) and not isinstance(expression, ClickHouseText):

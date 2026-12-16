@@ -311,6 +311,10 @@ float division by zero and a one-row `STDDEV` come back as NULL, not
 `day`, `hour`, `minute` or `second`, unquoted. `millisecond`, `'day'` and
 ClickHouse's abbreviations (`dd`, `yy`) are refused, where `dateDiff` would
 answer them; a `CLICKHOUSE` text keeps ClickHouse's own `dateDiff`.
+Comparisons do not chain ([apache/ossie#1038](https://github.com/apache/ossie/pull/1038)):
+`a = b = c`, `x IS NOT NULL = TRUE` and `x NOT IN (1, 2) = TRUE` are refused,
+and `(a = b) = c` is written with parentheses. A `CLICKHOUSE` text may chain,
+as ClickHouse reads it.
 Subqueries and statements inside an expression are rejected.
 
 A function outside the catalog is sent to ClickHouse as written, with

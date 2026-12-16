@@ -413,6 +413,83 @@ def test_rejects_arguments_outside_spec_signature(ossie, message):
         to_clickhouse(ossie)
 
 
+CHAINS = [
+    # compliance/expressions/invalid.txt (apache/ossie#1038)
+    "a = b = c",
+    "FALSE = NULL IS NULL",
+    "FALSE = NULL IS NULL AND (NULL IS NULL)",
+    "x NOT IN (1, 2) = TRUE",
+    "x NOT BETWEEN 1 AND 2 = TRUE",
+    "x IS NOT NULL = TRUE",
+    "x = y NOT IN (1, 2)",
+    # the same inside what holds an expression of its own
+    "COALESCE(x > 0, a = b = c)",
+    "CASE WHEN a = b = c THEN 1 END",
+    "SUM(x) OVER (PARTITION BY a = b = c)",
+    "x BETWEEN 1 AND 2 IS NULL",
+    "a LIKE b = c",
+    "a IS NULL IS NULL",
+    "a < b < c",
+    "(a = b) AND c = d = e",
+    "a IS DISTINCT FROM b = c",
+    "x IN (a = b, c)",
+]
+
+UNCHAINED = [
+    # compliance/expressions/valid.txt (apache/ossie#1038)
+    "(a = b) = c",
+    "a = (b = c)",
+    "FALSE = (NULL IS NULL)",
+    "(FALSE = NULL) IS NULL",
+    "(a != b) = TRUE",
+    "FALSE = (NULL IS NULL) AND (NULL IS NULL)",
+    "(x NOT IN (1, 2)) = TRUE",
+    "(x IS NOT NULL) = TRUE",
+    "(NOT a = b) = c",
+    "COALESCE(x > 0, y > 0)",
+    "IF(x IS NULL, y IS NULL, FALSE)",
+    "SUM(x) OVER (PARTITION BY a > 0, b > 0)",
+    # one predicate in each clause or argument
+    "a = b AND c = d OR e IS NULL",
+    "x BETWEEN 1 AND 2 AND y",
+    "x NOT BETWEEN a + 1 AND b * 2",
+    "NOT a = b",
+    "NOT x IN (1, 2)",
+    "a IS NOT DISTINCT FROM b",
+    "CASE WHEN a = b THEN c IS NULL ELSE d > 1 END",
+    "CASE a WHEN 1 THEN x IS NULL END = TRUE",
+    "SUM(x) FILTER (WHERE a = b AND c IS NULL)",
+    "SUM(x) OVER (PARTITION BY a > 0 ORDER BY b IS NULL ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)",
+    "POSITION('a' IN s) = 1",
+    "x IN (1, 2) AND y NOT IN (3)",
+    "CAST(a = b AS INT) = 1",
+    "f(a = b) = c",
+    "a = -b",
+    "a = b + 1",
+]
+
+
+@pytest.mark.parametrize("ossie", CHAINS)
+def test_a_comparison_that_chains_is_refused(ossie):
+    # The grammar's predicates take value expressions, so a predicate under another
+    # needs parentheses (core-spec/grammar/README.md, apache/ossie#1038).
+    with pytest.raises(ValueError, match="comparisons do not chain; parenthesize one, as in"):
+        parse(ossie)
+    with pytest.raises(ValueError, match="comparisons do not chain"):
+        parse(ossie, question=True)
+
+
+@pytest.mark.parametrize("ossie", UNCHAINED)
+def test_comparisons_that_do_not_chain_are_accepted(ossie):
+    to_clickhouse(ossie)
+
+
+def test_a_clickhouse_text_that_chains_is_read_as_clickhouse_reads_it():
+    # ClickHouse chains from the left, as SQLGlot does, and the SQL sent is parenthesized so.
+    for text in ("a = b = c", "x NOT IN (1, 2) = TRUE", "x IS NOT NULL = TRUE"):
+        assert clickhouse_problem(text) is None, text
+
+
 _DATEDIFF_PARTS = "year, quarter, month, week, day, hour, minute, second"
 
 

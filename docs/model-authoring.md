@@ -313,6 +313,13 @@ float division by zero and a one-row `STDDEV` come back as NULL, not
 `day`, `hour`, `minute` or `second`, unquoted. `millisecond`, `'day'` and
 ClickHouse's abbreviations (`dd`, `yy`) are refused, where `dateDiff` would
 answer them; a `CLICKHOUSE` text keeps ClickHouse's own `dateDiff`.
+`DATEADD` takes the same eight parts unquoted, and `DATE_TRUNC` takes them as
+a string, `DATE_TRUNC('month', d)` in any case (`'MONTH'` too). A part
+outside the eight, or written in the other form (`DATEADD('day', 1, d)`,
+`DATE_TRUNC(day, d)`), is refused, where ClickHouse would answer
+`millisecond`, `dd` or `yy`, or fail on `DATE_TRUNC('dd', d)` only on the
+server; a `CLICKHOUSE` text keeps `dateAdd` and `dateTrunc` as ClickHouse
+reads them.
 Comparisons do not chain ([apache/ossie#1038](https://github.com/apache/ossie/pull/1038)):
 `a = b = c`, `x IS NOT NULL = TRUE` and `x NOT IN (1, 2) = TRUE` are refused,
 and `(a = b) = c` is written with parentheses. A `CLICKHOUSE` text may chain,

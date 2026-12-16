@@ -490,7 +490,7 @@ def test_a_clickhouse_text_that_chains_is_read_as_clickhouse_reads_it():
         assert clickhouse_problem(text) is None, text
 
 
-_DATEDIFF_PARTS = "year, quarter, month, week, day, hour, minute, second"
+_DATE_PARTS = "year, quarter, month, week, day, hour, minute, second"
 
 
 @pytest.mark.parametrize(
@@ -520,7 +520,7 @@ def test_datediff_refuses_a_part_outside_the_spec(part):
     # abbreviations), so what the spec lacks would be answered with a number.
     with pytest.raises(ValueError) as e:
         parse(f"DATEDIFF({part}, a, b)")
-    assert f"DATEDIFF part {part} is not one of {_DATEDIFF_PARTS}, written without quotes" in str(
+    assert f"DATEDIFF part {part} is not one of {_DATE_PARTS}, written without quotes" in str(
         e.value
     )
     with pytest.raises(ValueError, match="DATEDIFF part"):
@@ -532,6 +532,99 @@ def test_datediff_refuses_a_part_outside_the_spec(part):
 )
 def test_datediff_reads_the_spec_parts_in_any_case(part):
     assert f"'{part.lower()}'" in to_clickhouse(f"DATEDIFF({part}, a, b)")
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "millisecond",  # ClickHouse answers it; the spec has no such part
+        "microsecond",
+        "'day'",  # the spec writes the part unquoted ("Date Arithmetic")
+        '"day"',
+        "'DAY'",
+        "d",
+        "dd",
+        "yy",
+        "wk",
+        "dayofyear",
+        "t.day",
+        "1",
+    ],
+)
+def test_dateadd_refuses_a_part_outside_the_spec(part):
+    # Spec, expression_language.md "Date Arithmetic": DATEADD takes the part unquoted, as
+    # DATEDIFF does, and the same eight. ClickHouse's date_add answers more of them.
+    with pytest.raises(ValueError) as e:
+        parse(f"DATEADD({part}, 1, a)")
+    assert f"DATEADD part {part} is not one of {_DATE_PARTS}, written without quotes" in str(
+        e.value
+    )
+    with pytest.raises(ValueError, match="DATEADD part"):
+        parse(f"DATEADD({part}, 1, a) > b", question=True)
+
+
+@pytest.mark.parametrize(
+    "part", ["year", "quarter", "month", "week", "day", "hour", "minute", "second", "DAY", "Month"]
+)
+def test_dateadd_reads_the_spec_parts_in_any_case(part):
+    assert f"DATE_ADD({part.upper()}, 1, a)" == to_clickhouse(f"DATEADD({part}, 1, a)")
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "'millisecond'",  # the spec has no such part
+        "'dd'",  # nor ClickHouse's abbreviations
+        "'yy'",
+        "'wk'",
+        "'dayofyear'",
+        "''",
+        "'day '",
+        "day",  # the spec writes DATE_TRUNC's part as a string, unlike DATEDIFF's
+        "DAY",
+        '"day"',
+        "part",
+        "t.day",
+        "1",
+    ],
+)
+def test_date_trunc_refuses_a_part_outside_the_spec(part):
+    # Spec, expression_language.md "Date Truncation": the supported parts are the eight
+    # strings 'year' ... 'second'. dateTrunc answers more of them; the bare `day` it also
+    # reads is refused as DATEDIFF refuses `'day'`: each function has the one form the spec
+    # writes ("Date Difference" says so for the pair).
+    with pytest.raises(ValueError) as e:
+        parse(f"DATE_TRUNC({part}, a)")
+    assert (
+        f"DATE_TRUNC part {part} is not one of {_DATE_PARTS}, written as a string, such as 'month'"
+        in str(e.value)
+    )
+    with pytest.raises(ValueError, match="DATE_TRUNC part"):
+        parse(f"DATE_TRUNC({part}, a, 'UTC') > b", question=True)
+
+
+@pytest.mark.parametrize(
+    "part",
+    ["year", "quarter", "month", "week", "day", "hour", "minute", "second", "DAY", "MONTH", "Week"],
+)
+def test_date_trunc_reads_the_spec_parts_in_any_case(part):
+    assert to_clickhouse(f"DATE_TRUNC('{part}', a)") == f"dateTrunc('{part.upper()}', a)"
+    assert to_clickhouse(f"DATE_TRUNC('{part}', a, 'Asia/Tokyo')").endswith(", a, 'Asia/Tokyo')")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "dateDiff('millisecond', a, b)",
+        "dateTrunc('dd', a)",
+        "dateTrunc(day, a)",
+        "date_add(millisecond, 1, a)",
+        "dateAdd('day', 1, a)",
+    ],
+)
+def test_a_clickhouse_text_keeps_the_date_functions_as_clickhouse_reads_them(text):
+    parse(ClickHouseText(text))
+    assert clickhouse_problem(text) is None, text
 
 
 def test_a_clickhouse_text_keeps_dateDiff_as_clickhouse_reads_it():

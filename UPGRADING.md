@@ -171,6 +171,16 @@ upgrade.
   it, and `validate` names it. A question that writes one is refused. For
   elapsed time in a smaller unit, count `second` and divide. A `CLICKHOUSE`
   text keeps ClickHouse's `dateDiff`.
+- Write the part of `DATEADD` and `DATE_TRUNC` as the spec does, one of the
+  eight parts of `DATEDIFF`: `DATEADD` takes it without quotes
+  (`DATEADD(day, 1, d)`) and `DATE_TRUNC` as a string
+  (`DATE_TRUNC('day', d)`), in any case. A part outside the eight
+  (`millisecond`, `dd`, `yy`), `DATEADD('day', 1, d)` and
+  `DATE_TRUNC(day, d)` were answered, apart from `DATE_TRUNC('dd', d)`,
+  which the server refused; a field or metric that writes one is now
+  hidden, with every metric and question over it, and `validate` names it.
+  A question that writes one is refused. A `CLICKHOUSE` text keeps
+  ClickHouse's own `dateAdd` and `dateTrunc`.
 - Parenthesize a comparison that is an operand of another, as the spec's
   grammar requires ([apache/ossie#1038](https://github.com/apache/ossie/pull/1038)):
   `(a = b) = c`, `x = (y IS NULL)`, `(x IS NOT NULL) = TRUE`. A chain such as

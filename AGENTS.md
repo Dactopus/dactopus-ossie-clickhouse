@@ -190,10 +190,11 @@ uv run pytest -m "not integration"             # unit tests only
 uv run ruff check src tests research scripts
 uv run ruff format src tests research scripts
 uv run python scripts/vendor_ossie.py <full commit>   # move the apache-ossie copy
-uv run dactopus-ossie-clickhouse validate tests/fixtures/tpcds.yaml [--url http://127.0.0.1:8123]
-uv run dactopus-ossie-clickhouse sql tests/fixtures/tpcds.yaml -m total_sales -d item.i_brand
-uv run dactopus-ossie-clickhouse query tests/fixtures/tpcds.yaml -m total_sales -d item.i_brand --json
-uv run dactopus-ossie-clickhouse serve tests/fixtures/tpcds.yaml   # MCP over stdio
+sed 's/^\( *source: [a-z_]*\)\.public\./\1./' tests/fixtures/tpcds.yaml > /tmp/tpcds.yaml   # the fixture's three-part sources are refused
+uv run dactopus-ossie-clickhouse validate /tmp/tpcds.yaml [--url http://127.0.0.1:8123]
+uv run dactopus-ossie-clickhouse sql /tmp/tpcds.yaml -m total_sales -d item.i_brand
+uv run dactopus-ossie-clickhouse query /tmp/tpcds.yaml -m total_sales -d item.i_brand --json
+uv run dactopus-ossie-clickhouse serve /tmp/tpcds.yaml   # MCP over stdio
 ```
 
 `README.md` is the PyPI page, so its links are absolute. `CHANGELOG.md`

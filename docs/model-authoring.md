@@ -206,11 +206,14 @@ Each field and metric carries its expression in `sql`, the spec's
 only portable form, written in OSSIE_SQL_2026, or in `nonportable_dialects`, or both.
 `sql` is read first; without it, `ANSI_SQL`, which the spec leaves
 opaque and this executor reads as OSSIE_SQL_2026, then `CLICKHOUSE`.
-Other dialects are carried and ignored, an `OSSIE_SQL_2026` entry
-included: the spec makes it opaque like any other
-([apache/ossie#868](https://github.com/apache/ossie/pull/868)), so an
-expression with only such an entry is reported by `validate`, which says
-to move its text to `sql`. Within a field, bare column names are the dataset's own
+Other dialects are carried and ignored. An `OSSIE_SQL_2026` entry is
+opaque like any other
+([apache/ossie#868](https://github.com/apache/ossie/pull/868)), but it
+used to be read first, so an expression with no `sql` and such an entry is
+refused whatever else it has, with an `ANSI_SQL` or `CLICKHOUSE` text
+beside it too: the other text could answer differently from the one its
+author wrote. `validate` reports it and says to move the text to `sql`;
+beside an `sql`, the entry is ignored. Within a field, bare column names are the dataset's own
 columns; a field may not reach into another dataset. A model's metrics
 reference fields as `dataset.field`.
 

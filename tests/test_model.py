@@ -13,7 +13,13 @@ from dactopus_ossie_clickhouse import SUPPORTED_VERSION, ModelError, load_model
 from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
-from dactopus_ossie_clickhouse.model import check_model, join_problems, overrides, time_zone
+from dactopus_ossie_clickhouse.model import (
+    check_model,
+    expression_choice,
+    join_problems,
+    overrides,
+    time_zone,
+)
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query
 from tests.tpcds_model import TWO_PART
 
@@ -275,6 +281,38 @@ def test_a_datasets_metric_needs_a_supported_dialect(tmp_path, tpcds):
         "metric 'store_sales.total_quantity': no expression in a supported dialect "
         "(has DAX; need sql, or a dialect ANSI_SQL or CLICKHOUSE)"
     ]
+
+
+@pytest.mark.parametrize("beside", ["ANSI_SQL", "CLICKHOUSE"])
+def test_an_ossie_sql_entry_beside_another_readable_entry_is_refused(tmp_path, tpcds, beside):
+    # Before apache/ossie#868 the OSSIE_SQL_2026 entry was read first. Reading the other entry
+    # in its place would change the answer without a word (COUNT(DISTINCT x) beside uniq(x)).
+    sales = next(d for d in tpcds["datasets"] if d["name"] == "store_sales")
+    sales["metrics"][0]["expression"] = {
+        "nonportable_dialects": [
+            {"dialect": "OSSIE_SQL_2026", "expression": "COUNT(DISTINCT ss_item_sk)"},
+            {"dialect": beside, "expression": "COUNT(DISTINCT ss_item_sk)"},
+        ]
+    }
+    assert problems_of(tmp_path, tpcds) == [
+        "metric 'store_sales.total_quantity': no expression in a supported dialect "
+        f"(has {', '.join(sorted(['OSSIE_SQL_2026', beside]))}; the OSSIE_SQL_2026 entry is "
+        "opaque, move its text to `sql`, the entries beside it are not read in its place)"
+    ]
+
+
+def test_an_ossie_sql_entry_beside_sql_is_not_read(tmp_path, tpcds):
+    sales = next(d for d in tpcds["datasets"] if d["name"] == "store_sales")
+    sales["metrics"][0]["expression"] = {
+        "sql": "SUM(ss_quantity)",
+        "nonportable_dialects": [
+            {"dialect": "OSSIE_SQL_2026", "expression": "COUNT(DISTINCT ss_item_sk)"},
+            {"dialect": "CLICKHOUSE", "expression": "uniq(ss_item_sk)"},
+        ],
+    }
+    doc = load_model(write(tmp_path, tpcds))
+    metric = next(d for d in doc.datasets if d.name == "store_sales").metrics[0]
+    assert expression_choice(metric.expression) == ("sql", "SUM(ss_quantity)")
 
 
 def test_an_expression_only_in_an_ossie_sql_entry_is_refused(tmp_path, tpcds):

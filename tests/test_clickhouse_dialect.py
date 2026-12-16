@@ -110,8 +110,11 @@ def test_clickhouse_comes_after_sql_and_the_portable_dialects():
     assert pick_expression(dialects(CLICKHOUSE="c")) == "c"
     assert pick_expression(dialects("s", CLICKHOUSE="c")) == "s"
     assert pick_expression(dialects(ANSI_SQL="a", CLICKHOUSE="c")) == "a"
-    # an OSSIE_SQL_2026 entry is opaque (apache/ossie#868), so it stops nothing
-    assert pick_expression(dialects(OSSIE_SQL_2026="o", CLICKHOUSE="c")) == "c"
+    # an OSSIE_SQL_2026 entry is opaque (apache/ossie#868), and no other entry is read in its
+    # place: a CLICKHOUSE text beside it could answer differently from what its author wrote
+    with pytest.raises(ValueError, match="entries beside it are not read in its place"):
+        pick_expression(dialects(OSSIE_SQL_2026="o", CLICKHOUSE="c"))
+    assert pick_expression(dialects("s", OSSIE_SQL_2026="o", CLICKHOUSE="c")) == "s"
     # The text read is checked; one that would be refused does not stop sql.
     assert pick_expression(dialects("LENGTH(s)", CLICKHOUSE="length(s)")) == "LENGTH(s)"
 

@@ -178,6 +178,20 @@ def test_a_source_problem_in_a_json_file_names_the_dataset(tmp_path, tpcds):
     ]
 
 
+def test_a_source_problem_in_a_json_file_with_a_bom_names_the_dataset(tmp_path, tpcds):
+    # The SDK's loader strips a leading BOM, so the file loads; the names of the datasets
+    # for the message are read the same way.
+    tpcds["datasets"][1]["source"] = {"kind": "view", "identifier": ["a", "b"]}
+    p = tmp_path / "m.json"
+    p.write_text("\ufeff" + json.dumps(tpcds), encoding="utf-8")
+    with pytest.raises(ModelError) as e:
+        load_model(p)
+    assert e.value.problems == [
+        f"dataset {tpcds['datasets'][1]['name']!r}: source kind 'view' is not supported, "
+        "only 'table'"
+    ]
+
+
 def test_supported_version_is_the_sdk_version():
     # The SDK admits only its schema's version; this build must name the same one.
     assert OssieSemanticModel.model_fields["version"].default == SUPPORTED_VERSION

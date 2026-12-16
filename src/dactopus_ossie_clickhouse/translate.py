@@ -451,10 +451,12 @@ METRIC_RESERVED = (
 )
 # expression_choice reads an expression's `sql`, then its `nonportable_dialects` in the order of
 # SUPPORTED_DIALECTS (ANSI_SQL, CLICKHOUSE): a CLICKHOUSE text is read only when the
-# expression has no `sql` and no ANSI_SQL text.
+# expression has no `sql`, no ANSI_SQL text and no OSSIE_SQL_2026 entry, which has no
+# choice and is not read in its place.
 METRIC_WAY_OUT = (
     "if the name is a server function's, rename the server function, or write the "
-    "expression in the CLICKHOUSE dialect only, with no `sql` and no ANSI_SQL text"
+    "expression in the CLICKHOUSE dialect only, with no `sql`, no ANSI_SQL text and no "
+    "OSSIE_SQL_2026 entry"
 )
 # In a metric, of a dataset or of the model: its expression is METRIC's operand. A field
 # gets METRIC_FIELD_RULE: a field is scalar, so that advice would be refused again.

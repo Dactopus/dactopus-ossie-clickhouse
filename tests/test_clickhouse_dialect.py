@@ -169,6 +169,8 @@ REFUSED = [
     ("round(amount, 2)", "`round`"),
     ("amount % 7", "`%`"),
     ("median(amount)", "`median`"),
+    ("greatest(amount, 1)", "`greatest` and `least` skip a NULL"),
+    ("least(amount, id)", "`greatest` and `least` skip a NULL"),
     ("sum(amount) OVER (ORDER BY created_at DESC)", "a window's `ORDER BY ... DESC`"),
     ("replaceRegexpAll(status, '\\\\d+', '')", "a backslash in a string"),
     ("CAST('2026-01-01 00:00:00' AS DateTime)", "a string cast to a time"),

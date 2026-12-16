@@ -985,6 +985,36 @@ def _round(node: exp.Round) -> exp.Expression:
     return exp.Mul(this=_f("sign", x.copy()), expression=exp.Mul(this=count, expression=step))
 
 
+def _never_null(node: exp.Expression) -> bool:
+    """A literal, a minus sign before one, or either in parentheses."""
+    node = node.unnest()
+    if isinstance(node, exp.Neg):
+        node = node.this.unnest()
+    return isinstance(node, exp.Literal | exp.Boolean)
+
+
+def _null_if_any_null(node: exp.Greatest | exp.Least) -> exp.Expression:
+    """Spec GREATEST and LEAST (expression_language.md, "Comparison Functions"): the
+    functions of SQL:2023 optional feature T054, NULL if any argument is NULL.
+
+    ClickHouse's greatest and least skip a NULL, and greatest(1, NULL) is 1. So the call
+    is guarded: CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE greatest(a, b) END, one
+    test per argument, any arity. An argument that is a non-NULL literal is never NULL
+    and has no test; a call of such arguments alone is left as it is. The call inside is
+    an anonymous function, not exp.Greatest, so a second rewrite (an inlined metric) does
+    not guard it again; it prints in ClickHouse's own lower case."""
+    args = [node.this, *node.expressions]
+    unknown = [a for a in args if not _never_null(a)]
+    if not unknown:
+        return node
+    name = "greatest" if isinstance(node, exp.Greatest) else "least"
+    nulls = [exp.Is(this=a.copy(), expression=exp.Null()) for a in unknown]
+    return exp.Case(
+        ifs=[exp.If(this=exp.or_(*nulls, copy=False), true=exp.Null())],
+        default=_f(name, *(a.copy() for a in args)),
+    )
+
+
 def _timestamp_literal(node: exp.Cast, zone: exp.Literal) -> exp.Expression:
     """A wall-clock timestamp written as a string, read in the model's zone.
 
@@ -1035,6 +1065,8 @@ def rewrite(node: exp.Expression, zone: str = DEFAULT_TIME_ZONE) -> exp.Expressi
         return _timestamp_literal(node, exp.Literal.string(zone))
     if isinstance(node, exp.Round):
         return _round(node)
+    if isinstance(node, exp.Greatest | exp.Least):
+        return _null_if_any_null(node)
     # ClickHouse's modulo does not align Decimal scales: toDecimal64(125.50, 2) % 7 is
     # 0.06, the rest of 12550 % 7, and % toDecimal64(7, 0) is too; the spec's MOD is
     # 6.5. intDiv aligns them and truncates toward zero, so a - b * intDiv(a, b) keeps
@@ -1060,11 +1092,14 @@ def rewrite(node: exp.Expression, zone: str = DEFAULT_TIME_ZONE) -> exp.Expressi
         # an empty set. quantileExact takes element floor(p * n) + 1: one too high
         # whenever p * n is whole.
         n = exp.Count(this=arg)
+        # Anonymous, not exp.Greatest: the argument is never NULL, so the guard of
+        # _null_if_any_null is not wanted, and a second rewrite must not add it.
         index = _f(
             "toUInt64",
-            exp.Greatest(
-                this=exp.Ceil(this=exp.Mul(this=p, expression=n)),
-                expressions=[exp.Literal.number(1)],
+            _f(
+                "GREATEST",
+                exp.Ceil(this=exp.Mul(this=p, expression=n)),
+                exp.Literal.number(1),
             ),
         )
         values = _f(
@@ -1265,6 +1300,12 @@ _CLICKHOUSE_READINGS: tuple[tuple[Callable[[exp.Expression, exp.Expression], boo
         "`%` keeps Decimal scales apart in ClickHouse and aligns them in Ossie SQL; call "
         "`modulo(a, b)` for ClickHouse's, or write the expression as `sql` for the "
         "spec's MOD",
+    ),
+    (
+        lambda n, _: isinstance(n, exp.Greatest | exp.Least),
+        "`greatest` and `least` skip a NULL argument in ClickHouse and return NULL in "
+        "Ossie SQL; write the expression as `sql`, whose GREATEST and LEAST return NULL "
+        "if any argument is NULL",
     ),
     (
         lambda n, _: isinstance(n, exp.Median),

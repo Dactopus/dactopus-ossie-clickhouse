@@ -220,6 +220,7 @@ write instead:
 | `round(x, 2)` | `roundBankers(x, 2)` for a `Float64`; `ROUND` in `sql` for a `Decimal` |
 | `a % b` | `modulo(a, b)`, or `MOD` in `sql` |
 | `median(x)` | `MEDIAN(x)` in `sql`, exact |
+| `greatest(a, b)`, `least(a, b)`, which skip a NULL | `GREATEST` or `LEAST` in `sql`, which return NULL if any argument is NULL |
 | `... OVER (ORDER BY d DESC)` | `DESC NULLS LAST` or `DESC NULLS FIRST` |
 | a backslash in a string | the expression in `sql`, each backslash once |
 | `CAST('...' AS DateTime)` | `toDateTime('...', 'zone')` |

@@ -207,6 +207,7 @@ def test_serve_warns_of_what_the_database_lacks(tpcds, monkeypatch, capsys, tmp_
     assert len(err) == 2
     assert err[1].startswith(f"dactopus-ossie-clickhouse: not served to {user!r}: 1 field of ")
     assert "`validate --url` lists them" in err[1] and "restart" in err[1]
+    assert "a source this executor cannot read as a ClickHouse table" in err[1]
 
 
 @pytest.mark.anyio

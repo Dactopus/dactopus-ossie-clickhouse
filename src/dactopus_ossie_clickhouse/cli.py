@@ -133,7 +133,8 @@ def _run(args: argparse.Namespace) -> int:
             print(
                 f"dactopus-ossie-clickhouse: not served to {server.user!r}: "
                 f"{withheld['database']} of the model (a table, column or function the "
-                "database lacks or does not grant, or an expression that does not translate). "
+                "database lacks or does not grant, an expression that does not translate, or a "
+                "source this executor cannot read as a ClickHouse table). "
                 "`validate --url` lists them. The tables are read once, at start: restart "
                 "after they change.",
                 file=sys.stderr,

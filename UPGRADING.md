@@ -147,7 +147,11 @@ upgrade.
   its own and says which table to write (`tpcds.store_sales`); a source with
   four parts is named the same way. Without `--url` it used to print `ok`
   for such a model. `--url` also names every dataset when none is readable,
-  not the first.
+  not the first. `validate` exits 1 without `--url` for the other sources
+  no question can read as well: a string with `;`, `--` or `/*` outside
+  quotes, or a backslash, which the planner reads as a query and refuses,
+  and an object whose kind is not `table`, such as `kind: query`. It used
+  to print `ok` for a string of the first kind.
 - Move an expression written in an `OSSIE_SQL_2026` entry of
   `nonportable_dialects` to `sql`: the vendored Ossie schema no longer has
   that dialect, so the entry is opaque to this executor, as any dialect it

@@ -220,11 +220,27 @@ class Executor:
         reader = f"by {self.user!r} on {self.location}"
         # Kept apart from the policy's cut so withheld() can tell the operator what
         # the database lacks from what the policy hides on purpose.
-        self.model = self._unpoliced = restrict(model, hidden, reader=reader)
+        try:
+            self.model = self._unpoliced = restrict(model, hidden, reader=reader)
+        except PlanError as e:
+            if problem := self._unmappable_source():
+                raise PlanError(f"{e}; {problem}") from None
+            raise
         if policy:
             hidden |= policy.hidden_for(self.user, list(self.roles))
             self.model = restrict(model, hidden, reader=reader)
         self.planner = Planner(self.model, self.catalog)
+
+    def _unmappable_source(self) -> str | None:
+        """Why the first dataset whose source is no ClickHouse table is not one, for the
+        error of a model none of whose datasets is readable: a source of three parts is
+        the usual cause, and the message of the connection does not say so."""
+        for ds in self.full_model.datasets:
+            try:
+                source_table(ds.source)
+            except PlanError as e:
+                return f"dataset {ds.name!r}: {e}"
+        return None
 
     def withheld(self) -> dict[str, dict[str, int]]:
         """How many datasets, fields, metrics and relationships of the model this

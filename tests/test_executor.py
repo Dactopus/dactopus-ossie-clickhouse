@@ -24,6 +24,7 @@ from dactopus_ossie_clickhouse.planner import (
 )
 from dactopus_ossie_clickhouse.translate import parse
 from tests.conftest import FakeClickHouse, dictionary_credentials, server_url
+from tests.tpcds_model import EXACT as EXACT_TPCDS
 from tests.tpcds_model import TWO_PART
 
 FIXTURE = Path(__file__).parent / "fixtures" / "history.yaml"
@@ -435,6 +436,17 @@ def test_a_source_of_three_parts_is_not_read_with_one_dropped(ex, tmp_path):
             for x in problems
         ), (name, problems)
         assert "country" not in {d.name for d in e.model.datasets}, name
+
+
+def test_a_model_of_sources_with_a_schema_says_to_drop_it(ex):
+    """The TPC-DS example of Ossie as it is, `tpcds.public.store_sales`: no dataset is
+    readable, and the error says why, not only that the connection may be wrong."""
+    with pytest.raises(PlanError) as e:
+        Executor(ex.client, load_model(EXACT_TPCDS))
+    assert "none of the model's datasets is readable" in str(e.value)
+    assert "dataset 'store_sales': ClickHouse has only a database and a table: drop the schema" in (
+        str(e.value)
+    )
 
 
 def test_query_sources_are_not_introspected(ex, tmp_path):

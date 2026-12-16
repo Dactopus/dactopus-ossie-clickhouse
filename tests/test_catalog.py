@@ -227,6 +227,15 @@ def test_greatest_and_least_are_null_if_any_argument_is(expr, expected, clickhou
     check(expr, expected, clickhouse, None, CH_BASE, None)
 
 
+def test_clickhouse_greatest_skips_a_null(clickhouse):
+    # The fact _null_if_any_null in translate.py guards against; it stays a rule while true.
+    row = clickhouse.query("SELECT greatest(1, NULL), least(NULL, 1)").result_rows[0]
+    assert row == (1, 1), (
+        f"ClickHouse answers greatest(1, NULL), least(NULL, 1) with {row}, no longer (1, 1): "
+        "check _null_if_any_null in translate.py"
+    )
+
+
 @pytest.mark.parametrize("expr", [c[0] for c in NULL_COMPARISONS])
 def test_greatest_and_least_rewrite_is_idempotent(expr):
     # An inlined metric is rewritten twice; the guard is not added to its own call.

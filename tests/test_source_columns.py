@@ -379,10 +379,12 @@ def field_refusal(call: str, text: str) -> str:
 
 def test_the_reason_says_ossie_sql_and_where_a_field_or_metric_may_call_metric(tmp_path):
     # expression_choice reads `sql` before `nonportable_dialects`, so a CLICKHOUSE text counts only
-    # when the expression has no `sql`: the way out says so. A question has none.
+    # when the expression has no `sql`, no ANSI_SQL text and no OSSIE_SQL_2026 entry: the way out
+    # says so. A question has none.
     fields, metrics = untranslatable(build(tmp_path, with_metric_calls))
     way_out = (
-        "write the expression in the CLICKHOUSE dialect only, with no `sql` and no ANSI_SQL text"
+        "write the expression in the CLICKHOUSE dialect only, with no `sql`, no ANSI_SQL text "
+        "and no OSSIE_SQL_2026 entry"
     )
     for why in (*fields.values(), *metrics.values()):
         assert "no Ossie SQL expression may call it" in why and "no expression may call" not in why

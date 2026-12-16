@@ -197,6 +197,12 @@ upgrade.
   is one name, quoted as one identifier, so a dot inside it is part of the
   name, which the string form cannot write unquoted. A string source reads
   as before. A `kind` other than `table` is refused, naming it.
+- Expect a `Decimal` in the rows of the MCP server's `query` tool and in
+  the tab-separated output of `query` as ClickHouse's `toString` prints
+  it: positional, without the trailing zeros of its scale. A
+  `Decimal(38, 8)` total of `437953.64000000` now reads `437953.64`, and
+  a zero reads `0` where it read `0E-8`. The values are the same; only
+  text compared as text changes. `query --json` still writes a number.
 
 ## 0.19.0
 

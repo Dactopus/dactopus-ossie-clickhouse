@@ -166,7 +166,14 @@ def _run(args: argparse.Namespace) -> int:
             return 0
         r = ex.execute(q)
         if args.json:
-            rows = [dict(zip(r.columns, row, strict=True)) for row in r.shown_rows()]
+            # A Decimal stays a JSON number, which scripts compare as one.
+            rows = [
+                {
+                    c: raw if isinstance(raw, Decimal) else v
+                    for c, raw, v in zip(r.columns, raw_row, shown, strict=True)
+                }
+                for raw_row, shown in zip(r.rows, r.shown_rows(), strict=True)
+            ]
             print(
                 json.dumps(rows, default=lambda v: float(v) if isinstance(v, Decimal) else str(v))
             )

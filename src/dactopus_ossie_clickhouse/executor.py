@@ -13,6 +13,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import partial
 from urllib.parse import SplitResult, unquote, urlsplit
 
@@ -135,8 +136,8 @@ class Result:
     truncated: bool = False  # the question's limit cut off further rows
 
     def shown_rows(self) -> list[list]:
-        """Rows as the CLI and the MCP server show them: a Time or DateTime as
-        ClickHouse prints it, other values unchanged."""
+        """Rows as the CLI and the MCP server show them: a Time, DateTime or Decimal
+        as ClickHouse prints it, other values unchanged."""
         return [
             [_as_printed(v, t) for v, t in zip(row, self.types, strict=True)] for row in self.rows
         ]
@@ -565,19 +566,27 @@ def _non_finite_to_none(v):
 
 
 def _as_printed(v, type_name: str):
-    """A Time, Time64, DateTime or DateTime64 value as ClickHouse's toString prints it,
-    a DateTime with its offset from UTC after it.
+    """A Time, Time64, DateTime, DateTime64 or Decimal value as ClickHouse's toString
+    prints it, a DateTime with its offset from UTC after it.
 
     clickhouse-connect reads Time as a timedelta, whose str() of -01:02:03 is
     "-1 day, 22:57:57" and pydantic's "-PT1H2M3S"; datetimes get a T over MCP and
     a space in the CLI. ClickHouse's own text reads the same everywhere and goes
     back into a filter, the offset included. Fractions show the column's digits;
-    clickhouse-connect keeps microseconds, so digits 7 to 9 are 0."""
+    clickhouse-connect keeps microseconds, so digits 7 to 9 are 0.
+
+    A Decimal is read as Python's Decimal at the column's scale, whose str() of a
+    Decimal(38, 8) zero is "0E-8"; toString prints it positionally without trailing
+    zeros: 0, 0.00000001, 437953.64."""
     while type_name.startswith(("Nullable(", "LowCardinality(")):
         type_name = type_name[type_name.index("(") + 1 : -1]
     kind, _, args = type_name.partition("(")
     digits = int(args.split(",")[0].rstrip(")")) if kind in ("Time64", "DateTime64") else 0
     offset = ""
+    if isinstance(v, Decimal) and kind.startswith("Decimal"):
+        text = format(v, "f")
+        text = text.rstrip("0").rstrip(".") if "." in text else text
+        return "0" if text == "-0" else text
     if isinstance(v, dt.timedelta) and kind in ("Time", "Time64"):
         us = v // dt.timedelta(microseconds=1)
         s, fraction = divmod(abs(us), 1_000_000)

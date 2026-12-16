@@ -699,7 +699,8 @@ def _dataset_names(text: str, is_json: bool) -> list:
     """The `name` of each dataset of a document that failed the schema, to name it in a
     message instead of its index; empty when the text has no such list."""
     try:
-        data = json.loads(text) if is_json else yaml.safe_load(text)
+        # The SDK's loader strips a leading BOM from JSON, so a file that has one loads.
+        data = json.loads(text.removeprefix("\ufeff")) if is_json else yaml.safe_load(text)
         return [d.get("name") if isinstance(d, dict) else None for d in data["datasets"]]
     except (ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
         return []

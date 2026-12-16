@@ -581,3 +581,57 @@ def test_rewrite_is_idempotent(expr):
 
     once = rewrite_tree(parse(expr))
     assert rewrite_tree(once).sql("clickhouse") == once.sql("clickhouse")
+
+
+# Spec, expression_language.md "Date Difference" (apache/ossie#816): DATEDIFF(part, start,
+# end) counts the boundaries of `part` crossed from start to end, a week starts on Monday,
+# and the count is negative when end is before start. Written from the spec's examples and
+# rules; DuckDB's date_diff counts the same boundaries, but the TIMESTAMP_NTZ literal is
+# not its syntax. The model's zone is UTC, as in the zone-free cases here.
+DATEDIFFS = [
+    ("DATEDIFF(month, DATE '2015-12-31', DATE '2016-01-01')", 1),
+    ("DATEDIFF(year, DATE '2015-12-31', DATE '2016-01-01')", 1),
+    ("DATEDIFF(month, DATE '2026-01-01', DATE '2026-01-31')", 0),
+    ("DATEDIFF(day, TIMESTAMP_NTZ '2026-01-01 23:59:59', TIMESTAMP_NTZ '2026-01-02 00:00:01')", 1),
+    ("DATEDIFF(month, DATE '2016-01-01', DATE '2015-12-31')", -1),
+    (
+        "DATEDIFF(month, TIMESTAMP_NTZ '2021-02-28 12:00:00', TIMESTAMP_NTZ '2021-03-28 11:59:59')",
+        1,
+    ),
+    ("DATEDIFF(quarter, DATE '2026-03-31', DATE '2026-04-01')", 1),
+    # The week starts on Monday: Sunday to Monday crosses one start, Monday to Sunday none.
+    ("DATEDIFF(week, DATE '2026-01-04', DATE '2026-01-05')", 1),
+    ("DATEDIFF(week, DATE '2026-01-05', DATE '2026-01-11')", 0),
+    ("DATEDIFF(week, DATE '2026-01-05', DATE '2026-01-04')", -1),
+    ("DATEDIFF(hour, TIMESTAMP_NTZ '2026-01-01 10:59:59', TIMESTAMP_NTZ '2026-01-01 11:00:00')", 1),
+    (
+        "DATEDIFF(minute, TIMESTAMP_NTZ '2026-01-01 10:59:59', "
+        "TIMESTAMP_NTZ '2026-01-01 11:00:00')",
+        1,
+    ),
+    (
+        "DATEDIFF(second, TIMESTAMP_NTZ '2026-01-01 10:00:00.9', "
+        "TIMESTAMP_NTZ '2026-01-01 10:00:01.1')",
+        1,
+    ),
+    # a day's own length does not matter: no boundary, no difference
+    ("DATEDIFF(day, DATE '2026-01-01', DATE '2026-01-01')", 0),
+    ("DATEDIFF(year, DATE '2024-12-31', DATE '2026-01-01')", 2),
+]
+
+
+@pytest.mark.parametrize(("expr", "expected"), DATEDIFFS, ids=[c[0] for c in DATEDIFFS])
+def test_datediff_counts_the_boundaries_crossed(expr, expected, clickhouse):
+    value = clickhouse.query(f"SELECT {to_clickhouse(expr)}").result_rows[0][0]
+    assert value == expected
+
+
+@pytest.mark.parametrize("part", ["fortnight", "decade", "century", "dow", "dayofyear"])
+def test_datediff_with_a_part_outside_the_spec_is_not_answered(part, clickhouse):
+    # The spec's parts are year, quarter, month, week, day, hour, minute and second
+    # ("Date Difference"). parse() does not check the part of DATEDIFF, as it does for
+    # EXTRACT: dateDiff gets it as written, and the server refuses a unit it lacks, so
+    # no number comes back. (It answers some others, millisecond and `wk` among them.)
+    sql = to_clickhouse(f"DATEDIFF({part}, DATE '2026-01-01', DATE '2026-03-05')")
+    with pytest.raises(Exception, match=f"does not support '{part}' unit"):
+        clickhouse.query(f"SELECT {sql}")

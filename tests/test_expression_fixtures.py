@@ -30,23 +30,9 @@ REFUSED = {}
 # Invalid lines this translator accepts, with why. ClickHouse's INTERVAL arithmetic
 # reaches ClickHouse as written; the MCP server's instructions teach it for filters
 # on a period counted from now (CURRENT_DATE - INTERVAL '6' DAY).
-#
-# The comparisons that chain (apache/ossie#1038: a predicate takes value expressions, so
-# `a = b = c` needs parentheses) are read as SQLGlot reads them, one operand at a time
-# from the left, and reach ClickHouse parenthesized so. Refusing them needs the tokens:
-# SQLGlot wraps `NULL IS NULL` in a Paren of its own in `FALSE = NULL IS NULL`, so the
-# tree cannot tell that from the author's parentheses (`FALSE = (NULL IS NULL)`, valid).
-_CHAINED = "a comparison that chains: SQLGlot reads it left to right, no refusal yet"
 ACCEPTED = {
     "order_date + INTERVAL '7 days'": "ClickHouse's INTERVAL, taught for filters",
     "DATE_ADD(d, INTERVAL 7 DAY)": "ClickHouse's INTERVAL, taught for filters",
-    "a = b = c": _CHAINED,
-    "FALSE = NULL IS NULL": _CHAINED,
-    "FALSE = NULL IS NULL AND (NULL IS NULL)": _CHAINED,
-    "x NOT IN (1, 2) = TRUE": _CHAINED,
-    "x NOT BETWEEN 1 AND 2 = TRUE": _CHAINED,
-    "x IS NOT NULL = TRUE": _CHAINED,
-    "x = y NOT IN (1, 2)": _CHAINED,
 }
 
 

@@ -590,6 +590,29 @@ def _chain_problem(node: exp.Expression) -> str | None:
     return None
 
 
+def _regrouped_is(node: exp.Expression) -> bool:
+    """A predicate with an IS [NOT] NULL for an operand but the first, unparenthesized
+    by the author, as the right side of `x = y IS NULL`.
+
+    ClickHouse reads it from the left, `(x = y) IS NULL`; the spec's grammar groups the IS
+    first, `x = (y IS NULL)`, and so does the SQL sent. An IS in the first operand reads
+    alike in both (`a IS NULL = b`)."""
+    if not isinstance(node, _PREDICATES):
+        return False
+    if isinstance(node, exp.Between):
+        operands = [node.args.get("low"), node.args.get("high")]
+    else:
+        operands = [node.args.get("expression"), *node.args.get("expressions", [])]
+    for operand in operands:
+        while isinstance(operand, exp.Not) or (
+            isinstance(operand, exp.Paren) and "written" not in operand.meta
+        ):
+            operand = operand.this
+        if isinstance(operand, exp.Is):
+            return True
+    return False
+
+
 def _shape_problem(node: exp.Expression) -> str | None:
     """Spec shapes an argument count cannot express."""
     # SQLGlot reads ClickHouse's quantile(0.5)(x) as quantile(0.5) AS (x): SQL that
@@ -1532,10 +1555,11 @@ def clickhouse_problem(text: str) -> str | None:
         for differs, why in _CLICKHOUSE_READINGS:
             if differs(node, written):
                 return f"written for ClickHouse: {why}"
-    if any(_chain_problem(node) for node in tree.walk()):
-        # A chain ending in IS [NOT] NULL: ClickHouse reads `x = y IS NULL` as
+    if any(_regrouped_is(node) for node in tree.walk()):
+        # A chain with an IS [NOT] NULL on the right: ClickHouse reads `x = y IS NULL` as
         # `(x = y) IS NULL`, and the SQL sent groups the IS first, as the spec's grammar does.
-        # Writing what is sent would change what the text says to ClickHouse.
+        # Writing what is sent would change what the text says to ClickHouse. Any other
+        # chain reads alike in both, so the difference is the rewrite and the next message.
         return (
             f"written for ClickHouse: a chain of comparisons that this executor would send as "
             f"{sent}, where ClickHouse reads it from the left; parenthesize it as you mean it, "

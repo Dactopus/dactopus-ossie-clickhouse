@@ -490,7 +490,15 @@ def test_a_clickhouse_text_that_chains_is_read_as_clickhouse_reads_it():
         assert clickhouse_problem(text) is None, text
 
 
-@pytest.mark.parametrize("text", ["x = y IS NULL", "FALSE = NULL IS NULL", "a = b IS NOT NULL"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x = y IS NULL",
+        "FALSE = NULL IS NULL",
+        "a = b IS NOT NULL",
+        "dayofyear(c) = 1 = f IS NULL",  # the rewrite is there too, the chain is the problem
+    ],
+)
 def test_a_clickhouse_chain_the_executor_would_group_otherwise_is_refused(text):
     # ClickHouse reads `x = y IS NULL` as `(x = y) IS NULL`; the SQL sent groups the IS
     # first, as the grammar does. Advising to write what is sent would change the meaning,
@@ -501,6 +509,24 @@ def test_a_clickhouse_chain_the_executor_would_group_otherwise_is_refused(text):
     assert "parenthesize it as you mean it, e.g. `(x = y) IS NULL`" in problem
     assert clickhouse_problem("(x = y) IS NULL") is None
     assert clickhouse_problem("x = (y IS NULL)") is None
+
+
+@pytest.mark.parametrize(
+    "text, rewritten",
+    [
+        ("dayofyear(created_at) = 1 = flag", "toDayOfYear(created_at)"),
+        ("a IS NULL = dayofyear(b)", "toDayOfYear(b)"),
+    ],
+)
+def test_a_harmless_clickhouse_chain_with_another_rewrite_gets_the_ordinary_message(
+    text, rewritten
+):
+    # The chain reads alike in ClickHouse and in the SQL sent (`a = b = c` alone is
+    # accepted); the difference is the rewrite, so the advice to parenthesize does not fit.
+    problem = clickhouse_problem(text)
+    assert problem is not None
+    assert "would send" in problem and rewritten in problem and "write that" in problem
+    assert "chain of comparisons" not in problem
 
 
 _DATE_PARTS = "year, quarter, month, week, day, hour, minute, second"

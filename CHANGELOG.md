@@ -2,6 +2,37 @@
 
 The format follows [Common Changelog](https://common-changelog.org); versions follow [Semantic Versioning](https://semver.org), and while the major version is 0, a minor release may change the Python API. What to change and which answers move when you upgrade: [UPGRADING.md](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/UPGRADING.md). Why each change was made: [docs/decisions/](https://github.com/Dactopus/dactopus-ossie-clickhouse/tree/main/docs/decisions).
 
+## [0.20.0] - 2026-12-17
+
+_A model must use Ossie 0.3 names and syntax, a relationship is joined in the direction its cardinality gives, and `GREATEST`, `LEAST` and `Decimal` answers change ([Upgrading](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/UPGRADING.md#0200))._
+
+### Changed
+
+- **Breaking:** Read Ossie schema 0.3.0, with `nonportable_dialects` in place of `dialects` and `OssieSemanticModel` in place of `OssieDocument`; a model with the old key does not load ([#115](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/115), [apache/ossie#817](https://github.com/apache/ossie/pull/817))
+- **Breaking:** Refuse `x::type`, `[...]` arrays and subscripts, `{...}`, `LIKE ... ESCAPE` and `*` outside `COUNT(*)` in Ossie SQL, as the spec's grammar has none of them, and say what to write instead ([#115](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/115), [apache/ossie#841](https://github.com/apache/ossie/pull/841))
+- **Breaking:** Refuse a call of the reserved `METRIC` in Ossie SQL and hide a field or metric that calls a server function of that name; a `CLICKHOUSE` text may still call it ([#109](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/109), [apache/ossie#774](https://github.com/apache/ossie/pull/774), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/functions-pass-through.md))
+- **Breaking:** Join a relationship in the direction its `cardinality` gives, from `to` to `from` for `OneToMany` and both ways for `OneToOne`, and ask the key on the side where the step ends; a question that two paths now answer is refused as ambiguous, and answers change ([#116](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/116), [apache/ossie#794](https://github.com/apache/ossie/pull/794), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/many-to-one.md))
+- **Breaking:** Return NULL from `GREATEST` and `LEAST` when any argument is NULL, and refuse a call with fewer than two arguments; answers change ([#117](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/117), [apache/ossie#933](https://github.com/apache/ossie/pull/933))
+- **Breaking:** Refuse a `DATEDIFF`, `DATEADD` or `DATE_TRUNC` part outside the spec's eight, and one written in another form than the spec's ([#117](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/117))
+- **Breaking:** Refuse a comparison that is an operand of another without parentheses, such as `a = b = c` ([#117](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/117), [apache/ossie#1038](https://github.com/apache/ossie/pull/1038))
+- **Breaking:** Refuse an expression with an `OSSIE_SQL_2026` entry of `nonportable_dialects` and no `sql` ([#117](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/117), [apache/ossie#868](https://github.com/apache/ossie/pull/868))
+- **Breaking:** Hide a dataset whose `source` has three parts, which dropped the middle one, and name it in `validate` with the table to write ([#117](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/117), [apache/ossie#704](https://github.com/apache/ossie/pull/704))
+- **Breaking:** Refuse an MCP tool argument the tool does not take, naming it; it was ignored ([#115](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/115))
+- **Breaking:** Refuse a model where two metrics get one question name, or a model's metric is named like a dataset's field, as a dot in a name let one replace the other ([#115](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/115))
+- **Breaking:** Refuse a key that names a field twice, in any case, and a `nonportable_extensions` value JSON cannot represent ([#115](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/115))
+- Print a `Decimal` in the `query` tool and the tab-separated output as ClickHouse's `toString` does, so a zero reads `0` where it read `0E-8`; `query --json` still writes a number ([#119](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/119))
+- Require `sqlglot>=30.40` ([#120](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/120), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/sqlglot-bounds.md))
+
+### Added
+
+- Read a dataset's `source` as an object, `{kind: table, identifier: [analytics, orders]}`, each part one quoted name ([#117](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/117), [apache/ossie#704](https://github.com/apache/ossie/pull/704))
+- Start a question over a `OneToOne` pair at the dataset its aggregates read, and show a non-default `cardinality` in `list_model` and `describe_object` ([#116](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/116), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/many-to-one.md))
+
+### Fixed
+
+- Take the direction of an `order_by` item from its last word, so a name with a space sorts and orders ([#115](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/115))
+- Report a field or metric that does not parse once in `validate`, and raise `PlanError` for it instead of `ValueError` ([#109](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/109))
+
 ## [0.19.0] - 2026-11-23
 
 _A field that aggregates is hidden, and `APPROX_PERCENTILE` of a date fails ([Upgrading](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/UPGRADING.md#0190))._
@@ -450,6 +481,7 @@ _Rewritten functions take only the spec's signature ([Upgrading](https://github.
 
 _First release: Ossie schema `0.2.0.dev0`, tested on ClickHouse 26.x with the TPC-DS reference model._
 
+[0.20.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.20.0
 [0.19.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.19.0
 [0.18.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.17.0

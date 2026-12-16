@@ -235,7 +235,11 @@ class Executor:
     def _unmappable_source(self) -> str | None:
         """Why each dataset whose source is no ClickHouse table is not one, for the
         error of a model none of whose datasets is readable: a source of three parts is
-        the usual cause, and the message of the connection does not say so."""
+        the usual cause, and the message of the connection does not say so.
+
+        The text goes to the operator (the CLI, the start of the server), never into the
+        result of an MCP tool: it explains structural refusals of the model's own
+        sources only, and says nothing of grants or of the policy."""
         why = unmappable_sources(self.full_model)
         return "; ".join(f"dataset {name!r}: {text}" for name, text in why.items()) or None
 

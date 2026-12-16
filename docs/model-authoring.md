@@ -54,8 +54,10 @@ kind is refused, naming it. A query as a source is not supported.
 
 ClickHouse has a database and a table and no schema level between them, so
 a source of three parts, `database.schema.table` or an `identifier` of
-three, is refused in both forms, and the error says to drop the schema:
-`validate` reports the dataset, and a question that reads it is refused.
+three, is refused in both forms, and the error says which table to write
+(`tpcds.store_sales` for `tpcds.public.store_sales`): `validate`, with or
+without `--url`, reports each such dataset on a line of its own, and a
+question that reads it is refused.
 Earlier versions dropped the middle part silently, which read a table the
 model did not name. Write `database.table`, or the table alone to read the
 connection's database.

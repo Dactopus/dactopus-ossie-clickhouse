@@ -16,7 +16,13 @@ from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
 from dactopus_ossie_clickhouse.access import Policy
 from dactopus_ossie_clickhouse.executor import Executor, connect
 from dactopus_ossie_clickhouse.model import ModelError, all_metrics, join_problems, load_model
-from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query, unanswerable_metrics
+from dactopus_ossie_clickhouse.planner import (
+    PlanError,
+    Planner,
+    Query,
+    unanswerable_metrics,
+    unmappable_sources,
+)
 from dactopus_ossie_clickhouse.translate import untranslatable
 
 ZONE_HELP = (
@@ -180,6 +186,8 @@ def _run(args: argparse.Namespace) -> int:
     problems = [f"field {k}: {v}" for k, v in fields.items()]
     problems += [f"metric {k!r}: {v}" for k, v in metrics.items()]
     problems += join_problems(doc)
+    if not ex:  # with a server, ex.check() names them with the rest of what it finds
+        problems += [f"dataset {n!r}: {why}" for n, why in unmappable_sources(doc).items()]
     problems += [
         f"metric {k!r}: {v}"
         for k, v in unanswerable_metrics(doc, ex.catalog if ex else None).items()

@@ -444,9 +444,9 @@ def test_a_model_of_sources_with_a_schema_says_to_drop_it(ex):
     with pytest.raises(PlanError) as e:
         Executor(ex.client, load_model(EXACT_TPCDS))
     assert "none of the model's datasets is readable" in str(e.value)
-    assert "dataset 'store_sales': ClickHouse has only a database and a table: drop the schema" in (
-        str(e.value)
-    )
+    # every such dataset, not the first
+    for name in ("store_sales", "date_dim", "customer", "item", "store"):
+        assert f"dataset {name!r}: ClickHouse has only a database and a table" in str(e.value)
 
 
 def test_query_sources_are_not_introspected(ex, tmp_path):

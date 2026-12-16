@@ -208,6 +208,18 @@ def source_table(source: str | OssieTableSource) -> exp.Table:
     return exp.table_(parts[-1], db=parts[0] if len(parts) > 1 else None)
 
 
+def unmappable_sources(model: OssieSemanticModel) -> dict[str, str]:
+    """Each dataset whose source is no ClickHouse table (a source of three parts, a query,
+    anything else `source_table` refuses), with why. It needs no server."""
+    out = {}
+    for ds in model.datasets:
+        try:
+            source_table(ds.source)
+        except PlanError as e:
+            out[ds.name] = str(e)
+    return out
+
+
 def source_text(source: str | OssieTableSource) -> str:
     """A source as a message shows it: a string as written, an object's parts joined by
     dots, a part with anything but letters, digits and underscores in double quotes."""

@@ -1215,3 +1215,24 @@ def test_cli_serve_without_mcp_extra(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "mcp.server", None)  # what a bare install looks like
     assert main(["serve", str(FIXTURE)]) == 1
     assert "pip install 'dactopus-ossie-clickhouse[mcp]'" in capsys.readouterr().err
+
+
+def test_offline_validate_names_each_dataset_whose_source_is_no_clickhouse_table(capsys):
+    # The TPC-DS example as Ossie has it, sources of three parts: `validate` without --url
+    # reported ok, and --url named the first only (docs/model-authoring.md, "Sources").
+    from tests.tpcds_model import EXACT
+
+    assert main(["validate", str(EXACT)]) == 1
+    err = capsys.readouterr().err
+    for name in ("store_sales", "date_dim", "customer", "item", "store"):
+        assert f"error: dataset {name!r}: ClickHouse has only a database and a table" in err
+    assert err.splitlines()[-1].endswith(": 5 problem(s)")
+
+
+def test_offline_validate_names_a_source_that_is_a_query(tmp_path, tpcds, capsys):
+    sales = next(d for d in tpcds["datasets"] if d["name"] == "store_sales")
+    sales["source"] = "SELECT 1"
+    assert main(["validate", str(write(tmp_path, tpcds))]) == 1
+    err = capsys.readouterr().err
+    assert "error: dataset 'store_sales': query sources are not supported yet: 'SELECT 1'" in err
+    assert err.splitlines()[-1].endswith(": 1 problem(s)")

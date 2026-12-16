@@ -12,7 +12,7 @@ release changed:
 new version hides, with the reason; run it on each model after an
 upgrade.
 
-## Unreleased
+## 0.20.0
 
 - Expect a relationship that declares `cardinality: OneToMany` to be joined
   from `to` to `from`, as the spec's Layer 3 defines a step

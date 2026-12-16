@@ -57,8 +57,8 @@ upgrade.
   function: the spec reserves the name `METRIC` in Ossie SQL, so such a
   field or metric is hidden, with every metric and question over it, and
   `validate` names it. A `CLICKHOUSE` text is read only when the
-  expression has no `sql` and no `ANSI_SQL` text. A
-  field, a metric or a column named `metric` is not affected.
+  expression has no `sql`, no `ANSI_SQL` text and no `OSSIE_SQL_2026` entry.
+  A field, a metric or a column named `metric` is not affected.
 - Name the metric in a question that calls a server function `metric(...)`
   in a filter or in a metric expression: it was sent to ClickHouse and
   answered, and is now refused. A question writes Ossie SQL only.
@@ -456,3 +456,11 @@ The package was renamed from `ossie-clickhouse` to
 - Write rewritten functions with the spec's signature, and `EXTRACT` and
   `DATE_PART` with the spec's date parts: longer forms from other
   engines lost arguments, returned other values, and are refused now.
+- Key a relationship by `from`, never by the Python name `from_dataset`: the
+  vendored Ossie schema refuses `from_dataset:` in a YAML or JSON model
+  ("use 'from' instead of the Python field name 'from_dataset'"), and the
+  earlier copy loaded it. The same schema refuses a YAML value that JSON
+  cannot represent outside the free-form extras of `ai_context`: a
+  `!!binary` value in a text field and a `!!set` where a list belongs, such
+  as `primary_key: !!set {id}`, loaded before. Write a plain string or a list
+  there. A YAML date in an `ai_context` extra still loads.

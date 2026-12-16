@@ -166,27 +166,43 @@ _CATALOG = frozenset({
 _SPEC_DATE_PARTS = ("year", "quarter", "month", "week", "day", "hour", "minute", "second")
 
 
-def _written_part(part: exp.Expression, quoted: bool) -> tuple[str, bool]:
-    """What was written as the part of a date function, and whether it is one of the spec's
-    eight in the spec's form, a string literal (``quoted``) or a bare word. The node keeps
+def _written_part(part: exp.Expression, quoted: bool) -> tuple[str, bool, str | None]:
+    """What was written as the part of a date function, whether it is one of the spec's
+    eight in the spec's form, a string literal (``quoted``) or a bare word, and, when it
+    names one of the eight in another form, that name in lower case. The node keeps
     the part as a Var or a string whatever was written: `day`, 'day' and "day" are alike
     there, so this is kept for parse() to check."""
+    name = part.name.lower()
+    is_string = isinstance(part, exp.Literal) and part.is_string
+    is_word = isinstance(part, exp.Column) and not part.table
     if quoted:
-        in_spec = isinstance(part, exp.Literal) and part.is_string
+        in_spec = is_string
     else:
-        in_spec = (
-            isinstance(part, exp.Column) and not part.table and not part.this.args.get("quoted")
-        )
-    return part.sql(), in_spec and part.name.lower() in _SPEC_DATE_PARTS
+        in_spec = is_word and not part.this.args.get("quoted")
+    named = name in _SPEC_DATE_PARTS and (is_string or is_word)
+    return part.sql(), in_spec and name in _SPEC_DATE_PARTS, None if in_spec or not named else name
 
 
 # The nodes of the functions whose part parse() checks, with their names and the form the
-# spec writes the part in.
+# spec writes the part in: a string literal or a bare word.
 _DATE_CALLS = {
-    exp.DateDiff: ("DATEDIFF", "without quotes"),
-    exp.DateAdd: ("DATEADD", "without quotes"),
-    exp.DateTrunc: ("DATE_TRUNC", "as a string, such as 'month'"),
+    exp.DateDiff: ("DATEDIFF", False),
+    exp.DateAdd: ("DATEADD", False),
+    exp.DateTrunc: ("DATE_TRUNC", True),
 }
+
+
+def _part_problem(call: str, quoted: bool, written: str, fix: str | None) -> str:
+    """Why the part of a date function is refused: the form, when the part is one of the
+    eight written in the other, else the parts."""
+    if fix:
+        return (
+            f"{call} takes the part as a string: write '{fix}'"
+            if quoted
+            else f"{call} takes the part without quotes: write {fix}"
+        )
+    form = "as a string, such as 'month'" if quoted else "without quotes"
+    return f"{call} part {written} is not one of {', '.join(_SPEC_DATE_PARTS)}, written {form}"
 
 
 def _date_delta(cls):
@@ -882,13 +898,10 @@ def parse(
         # takes a quoted or a bare unit and more units than the spec's, and is sent as
         # written (clickhouse_problem).
         if type(node) in _DATE_CALLS and not isinstance(expression, ClickHouseText):
-            written, in_spec = node.meta.get("part", ("", True))
+            written, in_spec, fix = node.meta.get("part", ("", True, None))
             if not in_spec:
-                name, form = _DATE_CALLS[type(node)]
-                raise ValueError(
-                    f"{name} part {written} is not one of {', '.join(_SPEC_DATE_PARTS)}, "
-                    f"written {form}: {expression!r}"
-                )
+                name, quoted = _DATE_CALLS[type(node)]
+                raise ValueError(f"{_part_problem(name, quoted, written, fix)}: {expression!r}")
         filtered_metric = (
             question and isinstance(node, exp.Filter) and isinstance(node.this, exp.Column)
         )

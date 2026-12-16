@@ -413,6 +413,57 @@ def test_rejects_arguments_outside_spec_signature(ossie, message):
         to_clickhouse(ossie)
 
 
+_DATEDIFF_PARTS = "year, quarter, month, week, day, hour, minute, second"
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "millisecond",  # ClickHouse answers it; the spec has no such part
+        "microsecond",
+        "'day'",  # the spec writes the part unquoted ("Date Difference")
+        '"day"',
+        "'DAY'",
+        "d",
+        "dd",
+        "yy",
+        "wk",
+        "dow",
+        "dayofyear",
+        "fortnight",
+        "decade",
+        "t.day",
+        "1",
+        "day + 1",
+    ],
+)
+def test_datediff_refuses_a_part_outside_the_spec(part):
+    # Spec, expression_language.md "Date Difference": the part is one of year, quarter,
+    # month, week, day, hour, minute or second, unquoted. dateDiff takes more (and
+    # abbreviations), so what the spec lacks would be answered with a number.
+    with pytest.raises(ValueError) as e:
+        parse(f"DATEDIFF({part}, a, b)")
+    assert f"DATEDIFF part {part} is not one of {_DATEDIFF_PARTS}, written without quotes" in str(
+        e.value
+    )
+    with pytest.raises(ValueError, match="DATEDIFF part"):
+        parse(f"x + DATEDIFF({part}, a, b)", question=True)
+
+
+@pytest.mark.parametrize(
+    "part", ["year", "quarter", "month", "week", "day", "hour", "minute", "second", "DAY", "Month"]
+)
+def test_datediff_reads_the_spec_parts_in_any_case(part):
+    assert f"'{part.lower()}'" in to_clickhouse(f"DATEDIFF({part}, a, b)")
+
+
+def test_a_clickhouse_text_keeps_dateDiff_as_clickhouse_reads_it():
+    # A text of the CLICKHOUSE dialect is ClickHouse's: its dateDiff takes a quoted unit and
+    # more units than the spec's, and is sent as written.
+    parse(ClickHouseText("dateDiff('millisecond', a, b)"))
+    assert clickhouse_problem("dateDiff('day', a, b)") is None
+
+
 @pytest.mark.parametrize("d", ["d", "1 + 1", "2.0", "-x"])
 def test_round_by_a_column_keeps_clickhouse_round(d):
     # The spec's tie rule is written with 10^d as an exact literal ("Numeric Semantics");

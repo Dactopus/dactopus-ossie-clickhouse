@@ -161,11 +161,27 @@ _CATALOG = frozenset({
 })  # fmt: skip
 
 
+# Spec, "Date Difference": DATEDIFF's part is one of these, written unquoted.
+_DATEDIFF_PARTS = ("year", "quarter", "month", "week", "day", "hour", "minute", "second")
+
+
 def _date_delta(cls):
     """Spec puts the date part first: DATEADD(day, 7, d), DATEDIFF(day, d1, d2)."""
 
     def build(args: Sequence[exp.Expression]) -> exp.Expression:
-        return cls(this=args[2], expression=args[1], unit=args[0])
+        node = cls(this=args[2], expression=args[1], unit=args[0])
+        if cls is exp.DateDiff:
+            # The node keeps the part as a Var, whatever was written: `day`, 'day' and
+            # "day" are alike there. What was written is kept for parse() to check.
+            part = args[0]
+            node.meta["part"] = (
+                part.sql(),
+                isinstance(part, exp.Column)
+                and not part.table
+                and not part.this.args.get("quoted")
+                and part.name.lower() in _DATEDIFF_PARTS,
+            )
+        return node
 
     return build
 
@@ -772,6 +788,15 @@ def parse(
                 where = "question" if in_question else "field" if field else "metric"
                 raise ValueError(f"{metric_refusal(node, where)}: {expression!r}")
             node.meta["vendor_call"] = True
+        # A CLICKHOUSE text is ClickHouse's dateDiff, which takes a quoted unit and more
+        # units than the spec's, and is sent as written (clickhouse_problem).
+        if isinstance(node, exp.DateDiff) and not isinstance(expression, ClickHouseText):
+            written, in_spec = node.meta.get("part", ("", True))
+            if not in_spec:
+                raise ValueError(
+                    f"DATEDIFF part {written} is not one of {', '.join(_DATEDIFF_PARTS)}, "
+                    f"written without quotes: {expression!r}"
+                )
         filtered_metric = (
             question and isinstance(node, exp.Filter) and isinstance(node.this, exp.Column)
         )

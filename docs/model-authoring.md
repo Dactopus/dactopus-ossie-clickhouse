@@ -307,6 +307,10 @@ tree; `EXTRACT(DAYOFWEEK ...)` and `DAYOFYEAR` become `toDayOfWeek` and
 `REGEXP_REPLACE` replaces every match, `DAYOFWEEK` is ISO (Monday is 1),
 float division by zero and a one-row `STDDEV` come back as NULL, not
 `inf` or `nan`.
+`DATEDIFF` takes the spec's parts only: `year`, `quarter`, `month`, `week`,
+`day`, `hour`, `minute` or `second`, unquoted. `millisecond`, `'day'` and
+ClickHouse's abbreviations (`dd`, `yy`) are refused, where `dateDiff` would
+answer them; a `CLICKHOUSE` text keeps ClickHouse's own `dateDiff`.
 Subqueries and statements inside an expression are rejected.
 
 A function outside the catalog is sent to ClickHouse as written, with

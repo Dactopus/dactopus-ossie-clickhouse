@@ -624,14 +624,3 @@ DATEDIFFS = [
 def test_datediff_counts_the_boundaries_crossed(expr, expected, clickhouse):
     value = clickhouse.query(f"SELECT {to_clickhouse(expr)}").result_rows[0][0]
     assert value == expected
-
-
-@pytest.mark.parametrize("part", ["fortnight", "decade", "century", "dow", "dayofyear"])
-def test_datediff_with_a_part_outside_the_spec_is_not_answered(part, clickhouse):
-    # The spec's parts are year, quarter, month, week, day, hour, minute and second
-    # ("Date Difference"). parse() does not check the part of DATEDIFF, as it does for
-    # EXTRACT: dateDiff gets it as written, and the server refuses a unit it lacks, so
-    # no number comes back. (It answers some others, millisecond and `wk` among them.)
-    sql = to_clickhouse(f"DATEDIFF({part}, DATE '2026-01-01', DATE '2026-03-05')")
-    with pytest.raises(Exception, match=f"does not support '{part}' unit"):
-        clickhouse.query(f"SELECT {sql}")

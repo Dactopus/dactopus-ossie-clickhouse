@@ -236,7 +236,7 @@ def test_a_column_outside_aggregates_is_refused_through_a_rewritten_dataset_metr
     def mutate(data):
         ds = data["datasets"][0]
         ds["fields"].append(field("created", "created"))
-        ds["metrics"].append(metric("days", "MAX(DATEDIFF('day', created, CURRENT_DATE))"))
+        ds["metrics"].append(metric("days", "MAX(DATEDIFF(day, created, CURRENT_DATE))"))
         data["metrics"].append(metric("m", "AGG(orders.days) + orders.amount"))
 
     model = build(tmp_path, mutate)

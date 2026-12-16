@@ -248,7 +248,20 @@ def test_a_datasets_metric_needs_a_supported_dialect(tmp_path, tpcds):
     _only_dax(sales["metrics"][0])
     assert problems_of(tmp_path, tpcds) == [
         "metric 'store_sales.total_quantity': no expression in a supported dialect "
-        "(has DAX; need sql, or a dialect OSSIE_SQL_2026, ANSI_SQL or CLICKHOUSE)"
+        "(has DAX; need sql, or a dialect ANSI_SQL or CLICKHOUSE)"
+    ]
+
+
+def test_an_expression_only_in_an_ossie_sql_entry_is_refused(tmp_path, tpcds):
+    # apache/ossie#868: such an entry is opaque; the portable form is sql
+    sales = next(d for d in tpcds["datasets"] if d["name"] == "store_sales")
+    sales["metrics"][0]["expression"] = {
+        "nonportable_dialects": [{"dialect": "OSSIE_SQL_2026", "expression": "SUM(ss_quantity)"}]
+    }
+    assert problems_of(tmp_path, tpcds) == [
+        "metric 'store_sales.total_quantity': no expression in a supported dialect "
+        "(has OSSIE_SQL_2026; the OSSIE_SQL_2026 entry is opaque, move its text to `sql`; "
+        "need sql, or a dialect ANSI_SQL or CLICKHOUSE)"
     ]
 
 

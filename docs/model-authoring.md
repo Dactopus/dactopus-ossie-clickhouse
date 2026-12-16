@@ -187,12 +187,14 @@ relationship never reach source columns: `source.column` in one is refused.
 ## Expressions
 
 Each field and metric carries its expression in `sql`, the spec's
-portable form in OSSIE_SQL_2026, or in `nonportable_dialects`, or both. `sql` is read
-first and wins over an `OSSIE_SQL_2026` entry, as the spec says; without
-it, an `OSSIE_SQL_2026` entry is read, then `ANSI_SQL`, which the spec
-leaves opaque and this executor reads as OSSIE_SQL_2026, then
-`CLICKHOUSE`. Other dialects are carried and ignored; an expression with
-only those is reported by `validate`. Within a field, bare column names are the dataset's own
+only portable form, written in OSSIE_SQL_2026, or in `nonportable_dialects`, or both.
+`sql` is read first; without it, `ANSI_SQL`, which the spec leaves
+opaque and this executor reads as OSSIE_SQL_2026, then `CLICKHOUSE`.
+Other dialects are carried and ignored, an `OSSIE_SQL_2026` entry
+included: the spec makes it opaque like any other
+([apache/ossie#868](https://github.com/apache/ossie/pull/868)), so an
+expression with only such an entry is reported by `validate`, which says
+to move its text to `sql`. Within a field, bare column names are the dataset's own
 columns; a field may not reach into another dataset. A model's metrics
 reference fields as `dataset.field`.
 

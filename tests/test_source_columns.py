@@ -382,8 +382,7 @@ def test_the_reason_says_ossie_sql_and_where_a_field_or_metric_may_call_metric(t
     # when the expression has no `sql`: the way out says so. A question has none.
     fields, metrics = untranslatable(build(tmp_path, with_metric_calls))
     way_out = (
-        "write the expression in the CLICKHOUSE dialect only, with no `sql` and no "
-        "OSSIE_SQL_2026 or ANSI_SQL text"
+        "write the expression in the CLICKHOUSE dialect only, with no `sql` and no ANSI_SQL text"
     )
     for why in (*fields.values(), *metrics.values()):
         assert "no Ossie SQL expression may call it" in why and "no expression may call" not in why
@@ -394,9 +393,9 @@ def test_the_reason_says_ossie_sql_and_where_a_field_or_metric_may_call_metric(t
     assert "CLICKHOUSE" not in found and "rename the server function" not in found
 
 
-@pytest.mark.parametrize("other", ["sql", "OSSIE_SQL_2026", "ANSI_SQL"])
+@pytest.mark.parametrize("other", ["sql", "ANSI_SQL"])
 def test_another_text_beside_a_clickhouse_text_keeps_the_field_hidden(tmp_path, other):
-    # expression_choice reads `sql`, then OSSIE_SQL_2026, ANSI_SQL and CLICKHOUSE.
+    # expression_choice reads `sql`, then ANSI_SQL and CLICKHOUSE.
     def mutate(data):
         text = "metric(amount)"
         both = (

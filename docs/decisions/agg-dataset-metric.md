@@ -62,8 +62,8 @@ with it, and neither name appears in an error.
 
 ## Dialects
 
-As in [NULL placement in ORDER BY](null-placement.md): `sql`, an
-`OSSIE_SQL_2026` entry and, read by the same rules, an `ANSI_SQL` entry.
+As in [NULL placement in ORDER BY](null-placement.md): `sql` and, read by
+the same rules, an `ANSI_SQL` entry.
 The spec defines `AGG` only for `OSSIE_SQL_2026`; the SQL standard has no
 function `AGG`, so no portable `ANSI_SQL` expression loses a meaning, and
 one rule keeps a metric valid when its author moves it between `sql` and

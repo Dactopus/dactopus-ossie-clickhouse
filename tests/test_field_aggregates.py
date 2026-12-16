@@ -78,7 +78,6 @@ def test_a_window_in_a_field_translates(tmp_path, text):
 @pytest.mark.parametrize(
     "dialects",
     [
-        [{"dialect": "OSSIE_SQL_2026", "expression": "SUM(amount)"}],
         [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}],
         [{"dialect": "CLICKHOUSE", "expression": "sum(amount)"}],
     ],

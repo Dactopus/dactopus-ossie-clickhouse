@@ -260,7 +260,8 @@ REFUSED = [
     (
         Query(("greatest_weight",)),
         "metric 'greatest_weight' reads customers and another dataset in the argument of "
-        "SUM(GREATEST(orders.amount, customers.weight))",
+        "SUM(CASE WHEN (orders.amount IS NULL) OR (customers.weight IS NULL) THEN NULL "
+        "ELSE GREATEST(orders.amount, customers.weight) END)",
         "copy that gives the same argument",
     ),
     (
@@ -392,8 +393,12 @@ def test_an_aggregate_that_repeats_do_not_change_reads_both_sides_as_before(worl
     assert got == {r: (number(v),) for r, v in gold}
     got = ex.execute(Query(("largest_blend", "total_revenue"), ("customers.region",)))
     assert "SELECT DISTINCT" in got.sql
-    largest = dict(
-        layer2(con, "o", "GREATEST(o.amount, c.weight)", {"r": "c.region"}, ORDERS_JOIN, fn="MAX")
+    # NULL if any argument is NULL (spec, "Comparison Functions"); DuckDB's GREATEST skips
+    # it, and the orders of a region with no customer row have no weight.
+    spec_greatest = (
+        "CASE WHEN o.amount IS NULL OR c.weight IS NULL THEN NULL "
+        "ELSE GREATEST(o.amount, c.weight) END"
     )
+    largest = dict(layer2(con, "o", spec_greatest, {"r": "c.region"}, ORDERS_JOIN, fn="MAX"))
     sums = by_region(con)
     assert rows_by_region(got) == {r: (number(largest[r]), number(v)) for r, v in sums.items()}

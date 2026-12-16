@@ -58,6 +58,8 @@ GENERATED = [
     ("LOG(3, x)", "LOG(3, x)", "the exp.Log branch of rewrite"),
     ("LOG(2.0, x)", "LOG(2.0, x)", "the exp.Log branch of rewrite"),
     ("LOG(-2, x)", "LOG2(x)", "the exp.Log branch of rewrite"),
+    ("GREATEST(a, b)", "GREATEST(a, b)", "_null_if_any_null in rewrite (NULL if any is NULL)"),
+    ("LEAST(a, b, c)", "LEAST(a, b, c)", "_null_if_any_null in rewrite (NULL if any is NULL)"),
     ("REGEXP_EXTRACT(s, 'a(b)')", "REGEXP_EXTRACT(s, 'a(b)')", "the exp.RegexpExtract branch"),
     ("TO_CHAR(d, 'YYYY-MM-DD')", "CAST(d AS Nullable(String))", "the exp.ToChar branch"),
 ]
@@ -355,4 +357,24 @@ def test_tpcds_fixture_matches_ossie_example():
     assert (FIXTURES / "tpcds.yaml").read_text() == example.read_text(), (
         "tests/fixtures/tpcds.yaml differs from apache/ossie's "
         "examples/tpcds_semantic_model.yaml: copy it, and fix what the change breaks"
+    )
+
+
+@pytest.mark.skipif("OSSIE_REPO" not in os.environ, reason="OSSIE_REPO: a checkout of apache/ossie")
+def test_ossie_greatest_and_least_are_null_if_any_argument_is():
+    text = (Path(os.environ["OSSIE_REPO"]) / "core-spec" / "expression_language.md").read_text()
+    if "optional feature T054" not in text:
+        pytest.skip("this checkout of apache/ossie predates NULL in GREATEST and LEAST (#933)")
+    assert "the result is NULL if any argument is NULL" in text, (
+        "apache/ossie's expression_language.md no longer says that GREATEST and LEAST are NULL "
+        "if any argument is NULL (Comparison Functions): check _null_if_any_null in translate.py"
+    )
+
+
+def test_clickhouse_greatest_skips_a_null(clickhouse):
+    # The fact _null_if_any_null in translate.py guards against; it stays a rule while true.
+    row = clickhouse.query("SELECT greatest(1, NULL), least(NULL, 1)").result_rows[0]
+    assert row == (1, 1), (
+        f"ClickHouse answers greatest(1, NULL), least(NULL, 1) with {row}, no longer (1, 1): "
+        "check _null_if_any_null in translate.py"
     )

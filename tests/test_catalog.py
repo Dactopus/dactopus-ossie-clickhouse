@@ -198,6 +198,73 @@ PERCENTILES = [
 ]
 
 
+# Spec, expression_language.md "Comparison Functions": GREATEST and LEAST are the functions
+# of SQL:2023 optional feature T054, NULL if any argument is NULL. ClickHouse's greatest
+# and least skip a NULL (greatest(1, NULL) is 1), and so does DuckDB, the default source of
+# expected values, so each is written from the spec. In the base row n is NULL, x is 2.5.
+NULL_COMPARISONS = [
+    ("GREATEST(1, NULL)", None), ("LEAST(NULL, 1)", None), ("GREATEST(NULL, NULL)", None),
+    ("GREATEST(x, n)", None), ("GREATEST(n, x)", None), ("LEAST(x, n)", None), ("LEAST(n, x)", None),
+    # three arguments, the NULL first, in the middle and last
+    ("GREATEST(n, x, 1)", None), ("GREATEST(x, n, 1)", None), ("GREATEST(x, 1, n)", None),
+    ("LEAST(n, x, 1)", None), ("LEAST(x, n, 1)", None), ("LEAST(x, 1, n)", None),
+    # NULL from an expression, and a NULL that a function turns into a value
+    ("GREATEST(x, n + 1)", None), ("LEAST(x, NULLIF(x, 2.5), 1)", None),
+    ("GREATEST(x, COALESCE(n, 0))", 2.5), ("LEAST(x, COALESCE(n, 0))", 0),
+    # no NULL: the value, as before
+    ("GREATEST(x, 1, 2)", 2.5), ("LEAST(x, 1, 2)", 1), ("GREATEST(1, 2)", 2), ("LEAST(1, 2, 3)", 1),
+    ("GREATEST(x, -1)", 2.5), ("LEAST(x, -1)", -1), ("GREATEST('a', s)", "abc-def"),
+    ("GREATEST(d, d2)", D(2024, 5, 20)), ("LEAST(d, d2)", D(2024, 3, 15)),
+    # a NULL result is not a value: IS NULL, COALESCE and COUNT see it
+    ("GREATEST(x, n) IS NULL", 1), ("COALESCE(LEAST(x, n), -1)", -1),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("expr", "expected"), NULL_COMPARISONS, ids=[c[0] for c in NULL_COMPARISONS]
+)
+def test_greatest_and_least_are_null_if_any_argument_is(expr, expected, clickhouse):
+    check(expr, expected, clickhouse, None, CH_BASE, None)
+
+
+@pytest.mark.parametrize("expr", [c[0] for c in NULL_COMPARISONS])
+def test_greatest_and_least_rewrite_is_idempotent(expr):
+    # An inlined metric is rewritten twice; the guard is not added to its own call.
+    from dactopus_ossie_clickhouse.translate import parse, rewrite_tree
+
+    once = rewrite_tree(parse(expr))
+    assert rewrite_tree(once).sql("clickhouse") == once.sql("clickhouse")
+
+
+def test_greatest_and_least_in_an_aggregate_skip_the_rows_with_a_null(clickhouse):
+    # compliance/query/greatest_least_null.ost: NULL results are not counted. Rows 1, 2,
+    # NULL against 5: COUNT is 2 (an engine that skips NULL arguments says 3), and the sum
+    # of the lesser values is 3.
+    base = "(SELECT arrayJoin([1, 2, NULL]) AS x, 5 AS y)"
+    for expr, expected in [
+        ("COUNT(GREATEST(x, y))", 2), ("COUNT(LEAST(y, x))", 2), ("SUM(LEAST(x, y))", 3),
+        ("SUM(GREATEST(x, y)) FILTER (WHERE x > 1)", 5), ("MAX(GREATEST(x, y, 0))", 5),
+    ]:  # fmt: skip
+        sql = to_clickhouse(expr)
+        assert clickhouse.query(f"SELECT {sql} FROM {base}").result_rows[0][0] == expected, expr
+
+
+def test_greatest_over_a_column_with_nulls_by_row(clickhouse):
+    # The values of compliance/query/greatest_least_null.ost: salary and commission of the
+    # employees of department 30, as scott.sql has them (BLAKE and JAMES have no commission).
+    base = (
+        "(SELECT * FROM VALUES('ename String, sal Decimal(7, 2), comm Nullable(Decimal(7, 2))', "
+        "('ALLEN', 1600, 300), ('BLAKE', 2850, NULL), ('JAMES', 950, NULL), "
+        "('MARTIN', 1250, 1400), ('TURNER', 1500, 0), ('WARD', 1250, 500)))"
+    )
+    sql = f"{to_clickhouse('GREATEST(sal, comm)')}, {to_clickhouse('LEAST(comm, sal, 1000)')}"
+    rows = clickhouse.query(f"SELECT ename, {sql} FROM {base} ORDER BY ename").result_rows
+    assert [(n, hi and float(hi), lo and float(lo)) for n, hi, lo in rows] == [
+        ("ALLEN", 1600, 300), ("BLAKE", None, None), ("JAMES", None, None),
+        ("MARTIN", 1400, 1000), ("TURNER", 1500, 0), ("WARD", 1250, 500),
+    ]  # fmt: skip
+
+
 # Division of Decimal values, which ClickHouse would cut to the dividend's scale.
 DECIMAL_BASE = (
     "(SELECT toDecimal64(arrayJoin([10, 350]), 2) AS x, toInt32(3) AS i)",

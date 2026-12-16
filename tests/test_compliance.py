@@ -30,10 +30,12 @@ from pathlib import Path
 
 import pytest
 import sqlglot
+from sqlglot import exp
 
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.model import load_model
 from dactopus_ossie_clickhouse.planner import PlanError, Query
+from dactopus_ossie_clickhouse.translate import OssieSQL, parse, rewrite_tree
 
 pytestmark = pytest.mark.skipif(
     "OSSIE_REPO" not in os.environ, reason="OSSIE_REPO: a checkout of apache/ossie"
@@ -161,6 +163,10 @@ NOT_ASKED = {
     # The rows of one dataset with no measure: a question asks for metrics. The
     # expression is answered by test_dayofweek_is_iso, by value.
     "dayofweek_iso": "rows of a dataset, not metrics",
+    # The same for the two cases below: each query selects expressions over the rows of emp
+    # or dept. test_expression_case answers them by value, the query translated as a whole.
+    "greatest_least_null": "rows of a dataset, not metrics",
+    "numeric_semantics": "rows of a dataset, not metrics",
     # The error of a query that names the model in FROM: a question names no
     # relation. test_a_model_is_not_a_relation checks that none is asked.
     "e01_semantic_model_not_a_relation": "the semantic model named as a relation in FROM",
@@ -195,6 +201,12 @@ def call(case: str) -> re.Match:
     calls = list(CALL.finditer((suite() / f"{case}.ost").read_text()))
     assert len(calls) == 1, f"{case}.ost has {len(calls)} queries; a question asks one"
     return calls[0]
+
+
+def all_calls(case: str) -> list[re.Match]:
+    """Every query of a case's script, each with its expansion."""
+    cases()  # skips on a checkout without the scripts
+    return list(CALL.finditer((suite() / f"{case}.ost").read_text()))
 
 
 def clickhouse_type(duckdb_type: str, nullable: bool) -> str:
@@ -236,10 +248,10 @@ def ex(clickhouse, scott_duck):
     clickhouse.command("DROP DATABASE scott")
 
 
-def expected(scott_duck, case: str):
+def expected(scott_duck, case: str, expansion: str | None = None):
     """Columns and rows of the case's expansion, run on DuckDB over scott.sql: the
     rows the script's table shows, with the types DuckDB gives them."""
-    res = scott_duck.execute(call(case)["expansion"])
+    res = scott_duck.execute(expansion or call(case)["expansion"])
     return [d[0] for d in res.description], res.fetchall()
 
 
@@ -248,28 +260,32 @@ def _cents(x) -> Decimal:
     return Decimal(repr(float(x))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def values_match(actual, wanted) -> bool:
+def values_match(actual, wanted, floats=False) -> bool:
     """README, "Comparing results": NULL matches NULL, exact numerics are equal,
     an approximate one rounded to 2 decimal places (halves away from zero) equals
     the expected value, which the script's table shows rounded so. Whether a value
     is approximate is the expansion's call: a float returned for an exact one must
-    equal it exactly."""
+    equal it exactly, unless ``floats``: the query's literals are read as Float64
+    here (0.125 in ROUND(0.125, 2) is a DECIMAL in DuckDB), so the result is the
+    executor's approximate numeric, matched by its rounding."""
     if actual is None or wanted is None:
         return actual is None and wanted is None
-    if isinstance(wanted, float) and isinstance(actual, (int, float, Decimal)):
+    if (isinstance(wanted, float) or floats and isinstance(actual, float)) and isinstance(
+        actual, (int, float, Decimal)
+    ):
         return math.isfinite(float(actual)) and _cents(actual) == _cents(wanted)
     if isinstance(actual, (int, float, Decimal)) and isinstance(wanted, (int, Decimal)):
         return Decimal(actual) == Decimal(wanted)
     return actual == wanted
 
 
-def rows_match(actual: list[tuple], wanted: list[tuple], ordered: bool) -> bool:
+def rows_match(actual: list[tuple], wanted: list[tuple], ordered: bool, floats=False) -> bool:
     """Rows as multisets, duplicates counted; in order when the query orders them."""
     if len(actual) != len(wanted):
         return False
     if ordered:
         return all(
-            all(values_match(a, w) for a, w in zip(ra, rw, strict=True))
+            all(values_match(a, w, floats) for a, w in zip(ra, rw, strict=True))
             for ra, rw in zip(actual, wanted, strict=True)
         )
     left = Counter(actual)
@@ -278,7 +294,7 @@ def rows_match(actual: list[tuple], wanted: list[tuple], ordered: bool) -> bool:
             (
                 r
                 for r in left
-                if left[r] and all(values_match(a, w) for a, w in zip(r, row, strict=True))
+                if left[r] and all(values_match(a, w, floats) for a, w in zip(r, row, strict=True))
             ),
             None,
         )
@@ -351,3 +367,43 @@ def test_dayofweek_is_iso(ex, scott_duck, day):
     ):
         got = ex.execute(Query(("emp.emp_count",), ("emp.hiredate",), (call_,)))
         assert {r[0] for r in got.rows} == wanted, (call_, got.sql)
+
+
+# Cases whose queries select expressions over the rows of a dataset. Each query is
+# translated as a whole, its expressions through parse() and rewrite_tree as a model's
+# would be, and run on ClickHouse over the dataset's table; the rows are the script's.
+EXPRESSION_CASES = ("greatest_least_null", "numeric_semantics")
+
+
+def on_clickhouse(query: str) -> str:
+    """The case's query as ClickHouse SQL: every expression checked by parse() and
+    rewritten as a model's, the datasets of scott_model read from their tables in scott."""
+    tree = sqlglot.parse_one(query, read=OssieSQL)
+    for table in tree.find_all(exp.Table):
+        if table.db == "scott_model":
+            table.set("db", exp.to_identifier("scott"))
+    for select in tree.find_all(exp.Select):
+        where = select.args.get("where")
+        for item in [*select.expressions, *([where.this] if where else [])]:
+            parse(item.this.sql() if isinstance(item, exp.Alias) else item.sql())
+    return rewrite_tree(tree).sql("clickhouse")
+
+
+@pytest.mark.parametrize("case", EXPRESSION_CASES)
+def test_expression_case(ex, scott_duck, case):
+    """greatest_least_null: GREATEST and LEAST are NULL if any argument is NULL, whatever
+    ClickHouse's own greatest does with a NULL. numeric_semantics: ROUND takes a tie away
+    from zero and / is true division, whatever ClickHouse's round and the integer / do."""
+    calls = all_calls(case)
+    assert calls, f"{case}.ost has no query"
+    for match in calls:
+        columns, rows = expected(scott_duck, case, match["expansion"])
+        sql = on_clickhouse(match["query"])
+        result = ex.client.query(sql)
+        assert [c.lower() for c in result.column_names] == [c.lower() for c in columns], sql
+        ordered = sqlglot.parse_one(match["query"]).args.get("order") is not None
+        assert rows_match(result.result_rows, rows, ordered, floats=True), (
+            result.result_rows,
+            rows,
+            sql,
+        )

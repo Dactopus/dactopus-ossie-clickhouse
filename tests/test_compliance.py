@@ -383,12 +383,20 @@ EXPRESSION_CASES = ("greatest_least_null", "numeric_semantics")
 def expression_texts(query: str) -> tuple[list[str], str | None]:
     """The text of each item of a query's select list, and of its WHERE condition, as the
     case wrote them: cut from the query by the position of the tokens, not printed again
-    from a tree, which would lose what the author wrote (a pair of parentheses)."""
+    from a tree, which would lose what the author wrote (a pair of parentheses).
+
+    A token counts when it is outside every ( ) and [ ]. The WHERE condition ends at the
+    first GROUP BY, HAVING, QUALIFY, WINDOW, ORDER BY, LIMIT, OFFSET or FETCH. What it
+    does not do: strip an alias written without AS (`a b` stays whole), tell the SELECTs
+    of a UNION or another set operation apart (the first FROM and WHERE are the ones
+    read), or track { } (a map literal's commas would split the select list)."""
     tokens = sqlglot.tokenize(query, read=OssieSQL)
     depth, top = 0, []
+    opening = (TokenType.L_PAREN, TokenType.L_BRACKET)
+    closing = (TokenType.R_PAREN, TokenType.R_BRACKET)
     for i, token in enumerate(tokens):
-        depth += token.token_type == TokenType.L_PAREN
-        depth -= token.token_type == TokenType.R_PAREN
+        depth += token.token_type in opening
+        depth -= token.token_type in closing
         if depth == 0:
             top.append(i)
 
@@ -408,10 +416,34 @@ def expression_texts(query: str) -> tuple[list[str], str | None]:
         begin = i + 1
     where, condition = first(TokenType.WHERE), None
     if where is not None:
-        after = first(TokenType.GROUP_BY, TokenType.HAVING, TokenType.ORDER_BY, TokenType.LIMIT)
+        after = first(
+            TokenType.GROUP_BY,
+            TokenType.HAVING,
+            TokenType.QUALIFY,
+            TokenType.WINDOW,
+            TokenType.ORDER_BY,
+            TokenType.LIMIT,
+            TokenType.OFFSET,
+            TokenType.FETCH,
+        )
         end = tokens[after].start if after is not None and after > where else len(query)
         condition = query[tokens[where].end + 1 : end].strip()
     return items, condition
+
+
+@pytest.mark.parametrize(
+    "query, items, condition",
+    [
+        ("SELECT [1, 2] AS a, b FROM t", ["[1, 2]", "b"], None),
+        ("SELECT a[1], b FROM t WHERE c[1] IN (1, 2)", ["a[1]", "b"], "c[1] IN (1, 2)"),
+        ("SELECT a FROM t WHERE x = 1 QUALIFY y > 1", ["a"], "x = 1"),
+        ("SELECT a FROM t WHERE x = 1 OFFSET 2", ["a"], "x = 1"),
+        ("SELECT a FROM t WHERE x = 1 FETCH FIRST 1 ROWS ONLY", ["a"], "x = 1"),
+        ("SELECT a FROM t WHERE x = 1 WINDOW w AS (PARTITION BY b)", ["a"], "x = 1"),
+    ],
+)
+def test_expression_texts_cut_the_select_list_and_the_condition(query, items, condition):
+    assert expression_texts(query) == (items, condition)
 
 
 def on_clickhouse(query: str) -> str:

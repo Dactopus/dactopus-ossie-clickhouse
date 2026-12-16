@@ -431,8 +431,9 @@ def test_a_source_of_three_parts_is_not_read_with_one_dropped(ex, tmp_path):
         e = Executor(ex.client, load_model(p))
         problems = e.check()
         assert any(
-            "dataset 'country': ClickHouse has only a database and a table: drop the schema "
-            "from source 'ossie_test.public.country'" in x
+            "dataset 'country': ClickHouse has only a database and a table, 3 parts given in "
+            "source 'ossie_test.public.country': if the first part is the database and the last "
+            "the table, write 'ossie_test.country'" in x
             for x in problems
         ), (name, problems)
         assert "country" not in {d.name for d in e.model.datasets}, name

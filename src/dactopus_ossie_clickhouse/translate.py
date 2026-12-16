@@ -609,27 +609,31 @@ def _chain_problem(node: exp.Expression) -> str | None:
     return None
 
 
+# The comparisons whose right operand SQLGlot reads as an IS: `x = y IS NULL` is
+# EQ(x, Is(y)), the spec's grouping, where ClickHouse reads (x = y) IS NULL. Not the others:
+# an IS after LIKE, ILIKE, IN or BETWEEN wraps the whole predicate in both readings (SQLGlot
+# parses them as ranges, as it does IS), and the items of IN are in parentheses.
+_BINARY_COMPARISONS = (
+    exp.EQ, exp.NEQ, exp.LT, exp.LTE, exp.GT, exp.GTE, exp.NullSafeEQ, exp.NullSafeNEQ,
+)  # fmt: skip
+
+
 def _regrouped_is(node: exp.Expression) -> bool:
-    """A predicate with an IS [NOT] NULL for an operand but the first, unparenthesized
-    by the author, as the right side of `x = y IS NULL`.
+    """A comparison with an IS [NOT] NULL for its right operand, unparenthesized by the
+    author, as `x = y IS NULL`.
 
     ClickHouse reads it from the left, `(x = y) IS NULL`; the spec's grammar groups the IS
     first, `x = (y IS NULL)`, and so does the SQL sent. An IS in the first operand reads
-    alike in both (`a IS NULL = b`)."""
-    if not isinstance(node, _PREDICATES):
+    alike in both (`a IS NULL = b`), as does one after LIKE, IN or BETWEEN, and one inside
+    the parentheses of an IN list."""
+    if not isinstance(node, _BINARY_COMPARISONS):
         return False
-    if isinstance(node, exp.Between):
-        operands = [node.args.get("low"), node.args.get("high")]
-    else:
-        operands = [node.args.get("expression"), *node.args.get("expressions", [])]
-    for operand in operands:
-        while isinstance(operand, exp.Not) or (
-            isinstance(operand, exp.Paren) and "written" not in operand.meta
-        ):
-            operand = operand.this
-        if isinstance(operand, exp.Is):
-            return True
-    return False
+    operand = node.args.get("expression")
+    while isinstance(operand, exp.Not) or (
+        isinstance(operand, exp.Paren) and "written" not in operand.meta
+    ):
+        operand = operand.this
+    return isinstance(operand, exp.Is)
 
 
 def _shape_problem(node: exp.Expression) -> str | None:

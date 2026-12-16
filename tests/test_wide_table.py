@@ -105,28 +105,33 @@ def ex(clickhouse, tmp_path_factory):
     con.execute((root / "retail.sql").read_text())
     clickhouse.command(f"DROP DATABASE IF EXISTS {DATABASE}")
     clickhouse.command(f"CREATE DATABASE {DATABASE}")
-    tables = con.execute(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'retail'"
-    ).fetchall()
-    for (table,) in tables:
-        described = con.execute(f"DESCRIBE retail.{table}").fetchall()
-        columns = [
-            (name, TYPES[kind] if null == "NO" else f"Nullable({TYPES[kind]})")
-            for name, kind, null, *_ in described
-        ]
-        clickhouse.command(
-            f"CREATE TABLE {DATABASE}.{table} ({', '.join(f'{n} {t}' for n, t in columns)}) "
-            "ENGINE = MergeTree ORDER BY tuple()"
-        )
-        rows = con.execute(f"SELECT * FROM retail.{table}").fetchall()
-        if rows:
-            clickhouse.insert(table, rows, column_names=[n for n, _ in columns], database=DATABASE)
-    con.close()
-    model = tmp_path_factory.mktemp("wide") / "retail_model.ossie.yaml"
-    text = (root / "retail_model.ossie.yaml").read_text()
-    model.write_text(text.replace("source: retail.", f"source: {DATABASE}."))
-    yield Executor(clickhouse, load_model(model))
-    clickhouse.command(f"DROP DATABASE {DATABASE}")
+    try:
+        tables = con.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'retail'"
+        ).fetchall()
+        for (table,) in tables:
+            described = con.execute(f"DESCRIBE retail.{table}").fetchall()
+            columns = [
+                (name, TYPES[kind] if null == "NO" else f"Nullable({TYPES[kind]})")
+                for name, kind, null, *_ in described
+            ]
+            clickhouse.command(
+                f"CREATE TABLE {DATABASE}.{table} ({', '.join(f'{n} {t}' for n, t in columns)}) "
+                "ENGINE = MergeTree ORDER BY tuple()"
+            )
+            rows = con.execute(f"SELECT * FROM retail.{table}").fetchall()
+            if rows:
+                clickhouse.insert(
+                    table, rows, column_names=[n for n, _ in columns], database=DATABASE
+                )
+        model = tmp_path_factory.mktemp("wide") / "retail_model.ossie.yaml"
+        text = (root / "retail_model.ossie.yaml").read_text()
+        model.write_text(text.replace("source: retail.", f"source: {DATABASE}."))
+        yield Executor(clickhouse, load_model(model))
+    finally:
+        # Whatever failed after CREATE, the shared server does not keep the database.
+        con.close()
+        clickhouse.command(f"DROP DATABASE IF EXISTS {DATABASE}")
 
 
 def numbers(rows) -> list[tuple]:

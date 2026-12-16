@@ -37,7 +37,7 @@ backticks or double quotes, as in SQL: `` `my.db`.`orders` `` or
 works as is. Unquoted text between dots is taken as the name it spells,
 so a table replicated from Postgres as `orders$v2` needs no quotes. A
 backslash is not accepted in a source, quoted or not, nor `--`, `/*` or
-`;` outside quotes; `validate --url` names such a source.
+`;` outside quotes; `validate`, with or without `--url`, names such a source.
 
 `source` is a string, as above, or an object (the spec's structured source):
 

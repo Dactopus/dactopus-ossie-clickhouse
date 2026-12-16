@@ -131,6 +131,20 @@ def test_a_source_of_another_kind_is_refused_naming_it(tmp_path, tpcds, kind):
     ]
 
 
+def test_a_query_source_is_one_problem_not_three(tmp_path, tpcds):
+    # {kind: query, sql: ...} is the spec's query source. Its kind is the problem; the
+    # missing identifier and the unknown `sql` key follow from the kind and are not said.
+    tpcds["datasets"][0]["source"] = {"kind": "query", "sql": "SELECT 1"}
+    assert problems_of(tmp_path, tpcds) == [
+        "dataset 'store_sales': source kind 'query' is not supported, only 'table'"
+    ]
+    tpcds["datasets"][0]["source"] = {"kind": "table", "sql": "SELECT 1"}
+    assert problems_of(tmp_path, tpcds) == [
+        "dataset 'store_sales': source object needs an identifier, the list of its parts",
+        "dataset 'store_sales': source.sql: Extra inputs are not permitted",
+    ]
+
+
 @pytest.mark.parametrize(
     "source, problem",
     [

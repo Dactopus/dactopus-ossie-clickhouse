@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 import sqlglot
 from sqlglot import exp
+from sqlglot.tokens import TokenType
 
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.model import load_model
@@ -369,24 +370,68 @@ def test_dayofweek_is_iso(ex, scott_duck, day):
         assert {r[0] for r in got.rows} == wanted, (call_, got.sql)
 
 
-# Cases whose queries select expressions over the rows of a dataset. Each query is
-# translated as a whole, its expressions through parse() and rewrite_tree as a model's
-# would be, and run on ClickHouse over the dataset's table; the rows are the script's.
+# Cases whose queries select expressions over the rows of a dataset. Each expression is
+# the text the case wrote, read by parse() and rewritten by rewrite_tree as a model's
+# expression is, and the query is run on ClickHouse over the dataset's table; the rows are
+# the script's. What this does not cover: the clauses that are not an expression of the
+# select list or the WHERE condition (FROM, ORDER BY, which here name columns only), and
+# the planner's own handling of a model's field or metric (the expression is not inlined
+# in a question).
 EXPRESSION_CASES = ("greatest_least_null", "numeric_semantics")
 
 
+def expression_texts(query: str) -> tuple[list[str], str | None]:
+    """The text of each item of a query's select list, and of its WHERE condition, as the
+    case wrote them: cut from the query by the position of the tokens, not printed again
+    from a tree, which would lose what the author wrote (a pair of parentheses)."""
+    tokens = sqlglot.tokenize(query, read=OssieSQL)
+    depth, top = 0, []
+    for i, token in enumerate(tokens):
+        depth += token.token_type == TokenType.L_PAREN
+        depth -= token.token_type == TokenType.R_PAREN
+        if depth == 0:
+            top.append(i)
+
+    def first(*types):
+        return next((i for i in top if tokens[i].token_type in types), None)
+
+    select, from_ = first(TokenType.SELECT), first(TokenType.FROM)
+    assert select == 0 and from_, query
+    items, begin = [], select + 1
+    for i in [
+        *[i for i in top if select < i < from_ and tokens[i].token_type == TokenType.COMMA],
+        from_,
+    ]:
+        alias = [j for j in top if begin <= j < i and tokens[j].token_type == TokenType.ALIAS]
+        stop = tokens[alias[-1]].start if alias else tokens[i].start
+        items.append(query[tokens[begin].start : stop].strip())
+        begin = i + 1
+    where, condition = first(TokenType.WHERE), None
+    if where is not None:
+        after = first(TokenType.GROUP_BY, TokenType.HAVING, TokenType.ORDER_BY, TokenType.LIMIT)
+        end = tokens[after].start if after is not None and after > where else len(query)
+        condition = query[tokens[where].end + 1 : end].strip()
+    return items, condition
+
+
 def on_clickhouse(query: str) -> str:
-    """The case's query as ClickHouse SQL: every expression checked by parse() and
-    rewritten as a model's, the datasets of scott_model read from their tables in scott."""
+    """The case's query as ClickHouse SQL: each expression of the select list and the WHERE
+    condition read by parse() from its own text and rewritten as a model's is, the
+    datasets of scott_model read from their tables in scott."""
     tree = sqlglot.parse_one(query, read=OssieSQL)
     for table in tree.find_all(exp.Table):
         if table.db == "scott_model":
             table.set("db", exp.to_identifier("scott"))
-    for select in tree.find_all(exp.Select):
-        where = select.args.get("where")
-        for item in [*select.expressions, *([where.this] if where else [])]:
-            parse(item.this.sql() if isinstance(item, exp.Alias) else item.sql())
-    return rewrite_tree(tree).sql("clickhouse")
+    items, condition = expression_texts(query)
+    assert len(items) == len(tree.expressions), (items, query)
+    for item, text in zip(list(tree.expressions), items, strict=True):
+        rewritten = rewrite_tree(parse(text))
+        item.set("this", rewritten) if isinstance(item, exp.Alias) else item.replace(rewritten)
+    where = tree.args.get("where")
+    assert (where is None) == (condition is None), query
+    if where:
+        where.set("this", rewrite_tree(parse(condition)))
+    return tree.sql("clickhouse")
 
 
 @pytest.mark.parametrize("case", EXPRESSION_CASES)

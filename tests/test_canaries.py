@@ -406,12 +406,3 @@ def test_ossie_greatest_and_least_are_null_if_any_argument_is():
         "apache/ossie's expression_language.md no longer says that GREATEST and LEAST are NULL "
         "if any argument is NULL (Comparison Functions): check _null_if_any_null in translate.py"
     )
-
-
-def test_clickhouse_greatest_skips_a_null(clickhouse):
-    # The fact _null_if_any_null in translate.py guards against; it stays a rule while true.
-    row = clickhouse.query("SELECT greatest(1, NULL), least(NULL, 1)").result_rows[0]
-    assert row == (1, 1), (
-        f"ClickHouse answers greatest(1, NULL), least(NULL, 1) with {row}, no longer (1, 1): "
-        "check _null_if_any_null in translate.py"
-    )

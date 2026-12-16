@@ -40,6 +40,8 @@ CLI work without them.
 Point it at a model and a ClickHouse. The
 [TPC-DS reference model](https://github.com/apache/ossie/blob/main/examples/tpcds_semantic_model.yaml)
 from the Ossie repository is in [tests/fixtures/tpcds.yaml](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/tests/fixtures/tpcds.yaml).
+Its sources name a schema (`tpcds.public.store_sales`), which ClickHouse
+does not have: drop `public.` from each to run it.
 For a store or a GA4 property,
 [dactopus-data-models](https://github.com/Dactopus/dactopus-data-models)
 ships Ossie models for orders, products, customers and sessions, with the

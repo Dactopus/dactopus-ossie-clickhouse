@@ -6,7 +6,7 @@ nothing ClickHouse-specific is required. This page lists what the executor
 works out on its own, and the few things worth knowing when the target is
 [ClickHouse](https://clickhouse.com/docs). The TPC-DS reference model in
 [tests/fixtures/tpcds.yaml](../tests/fixtures/tpcds.yaml) is a complete
-example. What a question across several datasets answers, and what it
+example once `public.` is dropped from its sources ([Sources](#sources)). What a question across several datasets answers, and what it
 refuses, is in [Questions across datasets](questions-across-datasets.md).
 
 - [Sources](#sources)

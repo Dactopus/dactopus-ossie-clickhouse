@@ -59,23 +59,31 @@ def test_source_table_of_an_object():
 
 
 @pytest.mark.parametrize(
-    "source, shown",
+    "source, shown, parts, write",
     [
-        ("tpcds.public.store_sales", "'tpcds.public.store_sales'"),
-        ("`a`.`b`.`c`", "'`a`.`b`.`c`'"),
-        ("a.b.c.d", "'a.b.c.d'"),
-        (table_source("tpcds", "public", "store_sales"), "'tpcds.public.store_sales'"),
-        (table_source("a", "b.c", "d"), "'a.\"b.c\".d'"),
+        ("tpcds.public.store_sales", "'tpcds.public.store_sales'", 3, "'tpcds.store_sales'"),
+        ("`a`.`b`.`c`", "'`a`.`b`.`c`'", 3, "'a.c'"),
+        ("a.b.c.d", "'a.b.c.d'", 4, "'a.d'"),
+        (
+            table_source("tpcds", "public", "store_sales"),
+            "'tpcds.public.store_sales'",
+            3,
+            "'tpcds.store_sales'",
+        ),
+        (table_source("a", "b.c", "d"), "'a.\"b.c\".d'", 3, "'a.d'"),
+        (table_source("a", "b", "c.d"), "'a.b.\"c.d\"'", 3, "'a.\"c.d\"'"),
     ],
 )
-def test_a_source_of_three_parts_or_more_is_refused(source, shown):
+def test_a_source_of_three_parts_or_more_is_refused(source, shown, parts, write):
     """ClickHouse has a database and a table. A source with a part more is refused in both
     forms, never read with the middle part dropped, as it was before 0.14 (UPGRADING.md)."""
     with pytest.raises(PlanError) as e:
         source_table(source)
     message = str(e.value)
-    assert message.startswith("ClickHouse has only a database and a table: drop the schema")
-    assert f"from source {shown}" in message and "leaving 'database.table'" in message
+    assert message == (
+        f"ClickHouse has only a database and a table, {parts} parts given in source {shown}: "
+        f"if the first part is the database and the last the table, write {write}"
+    )
 
 
 def test_a_source_kind_other_than_a_table_is_refused():

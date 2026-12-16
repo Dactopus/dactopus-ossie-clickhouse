@@ -200,9 +200,13 @@ def source_table(source: str | OssieTableSource) -> exp.Table:
             raise PlanError(f"source kind {source.kind!r} is not supported, only 'table'")
         named = [(name, True) for name in source.identifier]
     if len(named) > 2:
+        # The first part as the database and the last as the table is the usual reading
+        # (database.schema.table); the message says so, so four parts read right.
+        suggestion = f"{_shown(named[0][0])}.{_shown(named[-1][0])}"
         raise PlanError(
-            f"ClickHouse has only a database and a table: drop the schema from source "
-            f"{source_text(source)!r}, which has {len(named)} parts, leaving 'database.table'"
+            f"ClickHouse has only a database and a table, {len(named)} parts given in source "
+            f"{source_text(source)!r}: if the first part is the database and the last the "
+            f"table, write {suggestion!r}"
         )
     parts = [exp.to_identifier(name, quoted=quoted) for name, quoted in named]
     return exp.table_(parts[-1], db=parts[0] if len(parts) > 1 else None)
@@ -225,12 +229,14 @@ def source_text(source: str | OssieTableSource) -> str:
     dots, a part with anything but letters, digits and underscores in double quotes."""
     if isinstance(source, str):
         return source
-    return ".".join(
-        part
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part)
-        else '"' + part.replace('"', '""') + '"'
-        for part in source.identifier
-    )
+    return ".".join(_shown(part) for part in source.identifier)
+
+
+def _shown(part: str) -> str:
+    """A part of a source for a message: bare if it is letters, digits and underscores."""
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part):
+        return part
+    return '"' + part.replace('"', '""') + '"'
 
 
 @cache

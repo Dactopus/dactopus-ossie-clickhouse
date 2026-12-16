@@ -10,6 +10,7 @@ the AST, never on SQL text.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from functools import cache
@@ -111,6 +112,8 @@ _SIGNATURES = {
     "NTH_VALUE": ("NTH_VALUE(expr, n)", 2, 2),
     "FIRST_VALUE": ("FIRST_VALUE(expr)", 1, 1),
     "LAST_VALUE": ("LAST_VALUE(expr)", 1, 1),
+    "GREATEST": ("GREATEST(x, y, ...)", 2, sys.maxsize),
+    "LEAST": ("LEAST(x, y, ...)", 2, sys.maxsize),
 }
 # Added to the refusal of a call, by name and argument count, that engines read
 # differently.

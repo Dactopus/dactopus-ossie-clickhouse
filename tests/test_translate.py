@@ -2,6 +2,7 @@ import re
 
 import pytest
 import sqlglot
+from sqlglot import exp
 
 from dactopus_ossie_clickhouse._vendor.ossie import OssieDialectExpression, OssieExpression
 from dactopus_ossie_clickhouse.translate import (
@@ -300,6 +301,16 @@ def test_passthrough_functions_are_the_names_outside_the_catalog():
     assert not set(_SIGNATURES) & set(_OssieParser.FUNCTION_PARSERS)
 
 
+@pytest.mark.parametrize("name", ["GREATEST", "LEAST"])
+@pytest.mark.parametrize("count", [2, 3, 12])
+def test_greatest_and_least_take_two_arguments_or_more(name, count):
+    """The signature check keeps the typed node, so the NULL rewrite still applies."""
+    args = ", ".join(f"c{i}" for i in range(count))
+    tree = parse(f"{name}({args})")
+    assert isinstance(tree, exp.Greatest if name == "GREATEST" else exp.Least)
+    assert to_clickhouse(f"{name}({args})").startswith("CASE WHEN (c0 IS NULL) OR (c1 IS NULL)")
+
+
 def test_convert_format_tokens():
     assert convert_format("DD MON YYYY, DAY HH12:MI PM 100%") == "%d %b %Y, %W %I:%i %p 100%%"
     assert convert_format("MONTH MM MI") == "%M %m %i"
@@ -384,6 +395,10 @@ def test_format_must_be_literal():
         ("DATE_PART()", r"expected DATE_PART\(part, date_expr\), got 0"),
         ("REGEXP_COUNT(s)", r"expected REGEXP_COUNT\(str, pattern\), got 1"),
         ("CONTAINS(s)", r"expected CONTAINS\(str, substr\), got 1"),
+        # GREATEST(x, y, ...) and LEAST(x, y, ...) take at least two arguments
+        ("GREATEST(x)", r"expected GREATEST\(x, y, \.\.\.\), got 1"),
+        ("LEAST(x)", r"expected LEAST\(x, y, \.\.\.\), got 1"),
+        ("GREATEST()", r"expected GREATEST\(x, y, \.\.\.\), got 0"),
         # a column where the spec wants a date part
         ("DATE_PART(p, d)", r"P is not a date part"),
         ("DATE_PART(t.year, d)", r"t.year is not a date part"),

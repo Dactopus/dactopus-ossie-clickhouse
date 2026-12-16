@@ -126,7 +126,8 @@ def _read(path: Path, label: str) -> OssieSemanticModel:
     try:
         return parse(text)
     except ValidationError as e:
-        raise ModelError([label + _format(err) for err in _relevant(e.errors())]) from e
+        names = _dataset_names(text, path.suffix == ".json")
+        raise ModelError([label + _format(err, names) for err in _relevant(e.errors())]) from e
     except (json.JSONDecodeError, yaml.YAMLError) as e:
         raise ModelError([f"cannot read {path}: {e}"]) from e
     except ValueError as e:  # a document rule, with the paths that break it
@@ -669,25 +670,67 @@ def _dialect_check(what: str, expression: OssieExpression) -> list[str]:
 
 def _relevant(errors: list[dict]) -> list[dict]:
     """The errors of a document, without the one a union of the schema adds: a `source`
-    that is an object is also checked as a string, and fails that check by being no string."""
+    that is an object is also checked as a string, and fails that check by being no string;
+    one that is not an object is also checked as an object, and fails that too."""
     return [
         err
         for err in errors
         if not (err["loc"][-2:] == ("source", "constrained-str") and isinstance(err["input"], dict))
+        and not (err["loc"][-2:] == ("source", "OssieTableSource") and err["type"] == "model_type")
     ]
 
 
-def _format(err: dict) -> str:
+def _dataset_names(text: str, is_json: bool) -> list:
+    """The `name` of each dataset of a document that failed the schema, to name it in a
+    message instead of its index; empty when the text has no such list."""
+    try:
+        data = json.loads(text) if is_json else yaml.safe_load(text)
+        return [d.get("name") if isinstance(d, dict) else None for d in data["datasets"]]
+    except (ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def _source_problem(err: dict, names: list) -> str | None:
+    """A problem of a dataset's `source` as the dataset and what is wrong, or None for
+    another error. The path pydantic gives holds the index of the dataset and the names
+    of the classes of the SDK's union, which tell a model author nothing."""
+    loc = err["loc"]
+    if not (len(loc) >= 3 and loc[0] == "datasets" and loc[2] == "source"):
+        return None
+    index = loc[1]
+    name = names[index] if isinstance(index, int) and index < len(names) else None
+    who = f"dataset {name!r}" if isinstance(name, str) else f"datasets.{index}"
+    rest = tuple(p for p in loc[3:] if p not in ("OssieTableSource", "constrained-str"))
+    kind, bad = err["type"], err["input"]
+    what = {
+        ((), "missing"): "source is missing",
+        ((), "string_too_short"): "source is empty",
+        ((), "string_type"): "source must be a string, or an object with a kind and an identifier",
+        ((), "model_type"): "source must be a string, or an object with a kind and an identifier",
+        (("kind",), "literal_error"): f"source kind {bad!r} is not supported, only 'table'",
+        (("kind",), "missing"): "source object needs a kind, 'table'",
+        (("identifier",), "missing"): "source object needs an identifier, the list of its parts",
+        (("identifier",), "too_short"): "source identifier needs at least one part",
+        (("identifier",), "list_type"): f"source identifier must be a list of parts, not {bad!r}",
+    }.get((rest, kind))
+    if what is None and len(rest) == 2 and rest[0] == "identifier" and kind == "string_too_short":
+        what = f"source identifier part {rest[1] + 1} is empty"
+    if what is None:
+        where = ".".join(str(p) for p in ("source", *rest))
+        what = f"{where}: {err['msg']}"
+    return f"{who}: {what}"
+
+
+def _format(err: dict, names: list = ()) -> str:
     if err["loc"] == ("version",) and err["type"] == "literal_error":
         # pydantic says only what it expected; say what this build supports.
         return f"unsupported version {err['input']!r}; this build supports {SUPPORTED_VERSION!r}"
     if err["loc"] == () and err["type"] == "model_type":
         # An empty file or a list; pydantic's message names the SDK class.
         return "document: top level must be a mapping"
+    if problem := _source_problem(err, list(names)):
+        return problem
     loc = ".".join(str(p) for p in err["loc"]) or "document"
-    if err["loc"][-3:] == ("source", "OssieTableSource", "kind") and err["type"] == "literal_error":
-        # A source of another kind than a table, say a query: what ClickHouse reads is a table.
-        return f"{loc}: source kind {err['input']!r} is not supported, only 'table'"
     if err["loc"][-1:] == ("custom_extensions",) and err["type"] == "extra_forbidden":
         # The name before apache/ossie#522; the version did not change with it.
         return f"{loc}: renamed nonportable_extensions, with data an object (apache/ossie#522)"

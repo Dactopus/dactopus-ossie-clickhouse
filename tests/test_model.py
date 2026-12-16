@@ -127,15 +127,41 @@ def test_a_source_as_an_object_loads(tmp_path, tpcds):
 def test_a_source_of_another_kind_is_refused_naming_it(tmp_path, tpcds, kind):
     tpcds["datasets"][0]["source"] = {"kind": kind, "identifier": ["tpcds", "store_sales"]}
     assert problems_of(tmp_path, tpcds) == [
-        f"datasets.0.source.OssieTableSource.kind: source kind {kind!r} is not supported, "
-        "only 'table'"
+        f"dataset 'store_sales': source kind {kind!r} is not supported, only 'table'"
     ]
 
 
-def test_a_source_object_without_parts_is_refused(tmp_path, tpcds):
-    tpcds["datasets"][0]["source"] = {"kind": "table", "identifier": []}
-    (problem,) = problems_of(tmp_path, tpcds)
-    assert problem.startswith("datasets.0.source.OssieTableSource.identifier: ")
+@pytest.mark.parametrize(
+    "source, problem",
+    [
+        ({"kind": "table", "identifier": []}, "source identifier needs at least one part"),
+        ({"kind": "table", "identifier": ["tpcds", ""]}, "source identifier part 2 is empty"),
+        ({"kind": "table"}, "source object needs an identifier, the list of its parts"),
+        (
+            {"kind": "table", "identifier": "tpcds.store_sales"},
+            "source identifier must be a list of parts, not 'tpcds.store_sales'",
+        ),
+        ({"identifier": ["tpcds", "store_sales"]}, "source object needs a kind, 'table'"),
+        ("", "source is empty"),
+        (5, "source must be a string, or an object with a kind and an identifier"),
+    ],
+)
+def test_a_source_that_is_no_table_is_refused_naming_the_dataset(tmp_path, tpcds, source, problem):
+    # No index of a list, no name of the SDK's class: the dataset and what is wrong.
+    tpcds["datasets"][0]["source"] = source
+    assert problems_of(tmp_path, tpcds) == [f"dataset 'store_sales': {problem}"]
+
+
+def test_a_source_problem_in_a_json_file_names_the_dataset(tmp_path, tpcds):
+    tpcds["datasets"][1]["source"] = {"kind": "view", "identifier": ["a", "b"]}
+    p = tmp_path / "m.json"
+    p.write_text(json.dumps(tpcds))
+    with pytest.raises(ModelError) as e:
+        load_model(p)
+    assert e.value.problems == [
+        f"dataset {tpcds['datasets'][1]['name']!r}: source kind 'view' is not supported, "
+        "only 'table'"
+    ]
 
 
 def test_supported_version_is_the_sdk_version():
@@ -213,7 +239,7 @@ def test_empty_key(tmp_path, tpcds):
 
 def test_missing_required_field(tmp_path, tpcds):
     del tpcds["datasets"][0]["source"]
-    assert any("datasets.0.source" in p for p in problems_of(tmp_path, tpcds))
+    assert problems_of(tmp_path, tpcds) == ["dataset 'store_sales': source is missing"]
 
 
 def test_dangling_relationship(tmp_path, tpcds):

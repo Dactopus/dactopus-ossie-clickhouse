@@ -57,7 +57,7 @@ upgrade.
   function: the spec reserves the name `METRIC` in Ossie SQL, so such a
   field or metric is hidden, with every metric and question over it, and
   `validate` names it. A `CLICKHOUSE` text is read only when the
-  expression has no `sql` and no `OSSIE_SQL_2026` or `ANSI_SQL` text. A
+  expression has no `sql` and no `ANSI_SQL` text. A
   field, a metric or a column named `metric` is not affected.
 - Name the metric in a question that calls a server function `metric(...)`
   in a filter or in a metric expression: it was sent to ClickHouse and
@@ -129,6 +129,32 @@ upgrade.
   the key or the value is. This executor also refuses `[id, ID]`: names
   compare without case, so it names one field twice, which the schema
   does not check.
+- Expect `GREATEST` and `LEAST` to return NULL when any argument is NULL,
+  as the spec defines them. ClickHouse's own `greatest` and `least` skip a
+  NULL, so a field or metric over a column with NULLs returned the larger
+  of the other arguments, and now returns NULL: a sum or an average over it
+  counts fewer rows. To keep skipping a NULL, write the choice out, such as
+  `GREATEST(COALESCE(a, b), COALESCE(b, a))`. A `CLICKHOUSE` text that
+  calls `greatest` or `least` is refused, since it would return what the
+  `sql` text does not.
+- Drop the schema from a source of three parts: `tpcds.public.store_sales`
+  becomes `tpcds.store_sales`. ClickHouse has a database and a table and no
+  schema level, and the middle part was dropped silently, so a model
+  written for another warehouse read a table it did not name. A dataset
+  with such a source is now hidden, with every metric and question over it,
+  and `validate` names it and says to drop the schema.
+- Move an expression written only in an `OSSIE_SQL_2026` entry of
+  `nonportable_dialects` to `sql`: the vendored Ossie schema no longer has
+  that dialect, so the entry is opaque to this executor, as any dialect it
+  does not read. An expression with no `sql`, `ANSI_SQL` or `CLICKHOUSE`
+  text is refused when the model loads, and the message lists the dialects
+  it has. An entry beside an `sql` or `ANSI_SQL` text is ignored, as
+  before.
+- Write a dataset's `source` as an object where the spec's structured form
+  is wanted: `{kind: table, identifier: [analytics, orders]}`. Each part
+  is one name, quoted as one identifier, so a dot inside it is part of the
+  name, which the string form cannot write unquoted. A string source reads
+  as before. A `kind` other than `table` is refused, naming it.
 
 ## 0.19.0
 

@@ -323,7 +323,10 @@ reads them.
 Comparisons do not chain ([apache/ossie#1038](https://github.com/apache/ossie/pull/1038)):
 `a = b = c`, `x IS NOT NULL = TRUE` and `x NOT IN (1, 2) = TRUE` are refused,
 and `(a = b) = c` is written with parentheses. A `CLICKHOUSE` text may chain,
-as ClickHouse reads it.
+as ClickHouse reads it, except a chain that ends in `IS [NOT] NULL`
+(`x = y IS NULL`): ClickHouse reads it as `(x = y) IS NULL`, the executor
+sends `x = (y IS NULL)`, and the text is refused with the advice to
+parenthesize it as meant.
 Subqueries and statements inside an expression are rejected.
 
 A function outside the catalog is sent to ClickHouse as written, with

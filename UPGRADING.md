@@ -188,7 +188,10 @@ upgrade.
   from the left; a field or metric that writes one is now hidden, with
   every metric and question over it, and `validate` names it. A question
   that writes one is refused. A `CLICKHOUSE` text may chain, as ClickHouse
-  reads it.
+  reads it, except a chain that ends in `IS [NOT] NULL` (`x = y IS NULL`):
+  ClickHouse reads it as `(x = y) IS NULL` and the executor would send
+  `x = (y IS NULL)`, so it is refused, and the message says to parenthesize
+  it as meant.
 - Write a dataset's `source` as an object where the spec's structured form
   is wanted: `{kind: table, identifier: [analytics, orders]}`. Each part
   is one name, quoted as one identifier, so a dot inside it is part of the

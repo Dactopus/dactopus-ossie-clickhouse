@@ -1532,6 +1532,15 @@ def clickhouse_problem(text: str) -> str | None:
         for differs, why in _CLICKHOUSE_READINGS:
             if differs(node, written):
                 return f"written for ClickHouse: {why}"
+    if any(_chain_problem(node) for node in tree.walk()):
+        # A chain ending in IS [NOT] NULL: ClickHouse reads `x = y IS NULL` as
+        # `(x = y) IS NULL`, and the SQL sent groups the IS first, as the spec's grammar does.
+        # Writing what is sent would change what the text says to ClickHouse.
+        return (
+            f"written for ClickHouse: a chain of comparisons that this executor would send as "
+            f"{sent}, where ClickHouse reads it from the left; parenthesize it as you mean it, "
+            "e.g. `(x = y) IS NULL`"
+        )
     return (
         f"written for ClickHouse: this executor would send {sent} instead; write that, "
         "or the expression as `sql`"

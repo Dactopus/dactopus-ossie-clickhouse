@@ -136,20 +136,45 @@ upgrade.
   counts fewer rows. To keep skipping a NULL, write the choice out, such as
   `GREATEST(COALESCE(a, b), COALESCE(b, a))`. A `CLICKHOUSE` text that
   calls `greatest` or `least` is refused, since it would return what the
-  `sql` text does not.
+  `sql` text does not, unless every argument is a literal that is not NULL
+  (`greatest(1, 2)`).
 - Drop the schema from a source of three parts: `tpcds.public.store_sales`
   becomes `tpcds.store_sales`. ClickHouse has a database and a table and no
   schema level, and the middle part was dropped silently, so a model
   written for another warehouse read a table it did not name. A dataset
-  with such a source is now hidden, with every metric and question over it,
-  and `validate` names it and says to drop the schema.
-- Move an expression written only in an `OSSIE_SQL_2026` entry of
+  with such a source is now hidden, with every metric and question over it.
+  `validate`, with or without `--url`, names each such dataset on a line of
+  its own and says which table to write (`tpcds.store_sales`); a source with
+  four parts is named the same way. Without `--url` it used to print `ok`
+  for such a model. `--url` also names every dataset when none is readable,
+  not the first.
+- Move an expression written in an `OSSIE_SQL_2026` entry of
   `nonportable_dialects` to `sql`: the vendored Ossie schema no longer has
   that dialect, so the entry is opaque to this executor, as any dialect it
-  does not read. An expression with no `sql`, `ANSI_SQL` or `CLICKHOUSE`
-  text is refused when the model loads, and the message lists the dialects
-  it has. An entry beside an `sql` or `ANSI_SQL` text is ignored, as
-  before.
+  does not read. An expression with no `sql` and such an entry is refused
+  when the model loads, whatever else it has, and the message says to move
+  the entry's text to `sql`. An `ANSI_SQL` or `CLICKHOUSE` text beside the
+  entry is not read in its place: the entry was read first, so that text
+  could answer differently (`COUNT(DISTINCT x)` beside `uniq(x)` was exact
+  and would have become approximate). An entry beside an `sql` is ignored,
+  as before. An expression with no `sql`, `ANSI_SQL` or `CLICKHOUSE` text
+  is refused too, and the message lists the dialects it has.
+- Write the part of `DATEDIFF` as one of `year`, `quarter`, `month`, `week`,
+  `day`, `hour`, `minute` or `second`, without quotes, as the spec defines
+  it. Any other part was sent to ClickHouse's `dateDiff` and answered when
+  the server took it (`millisecond`, `'day'`, `d`, `yy`, `wk`); a field or
+  metric that writes one is now hidden, with every metric and question over
+  it, and `validate` names it. A question that writes one is refused. For
+  elapsed time in a smaller unit, count `second` and divide. A `CLICKHOUSE`
+  text keeps ClickHouse's `dateDiff`.
+- Parenthesize a comparison that is an operand of another, as the spec's
+  grammar requires ([apache/ossie#1038](https://github.com/apache/ossie/pull/1038)):
+  `(a = b) = c`, `x = (y IS NULL)`, `(x IS NOT NULL) = TRUE`. A chain such as
+  `a = b = c`, `x NOT IN (1, 2) = TRUE` or `x IS NOT NULL = TRUE` was read
+  from the left; a field or metric that writes one is now hidden, with
+  every metric and question over it, and `validate` names it. A question
+  that writes one is refused. A `CLICKHOUSE` text may chain, as ClickHouse
+  reads it.
 - Write a dataset's `source` as an object where the spec's structured form
   is wanted: `{kind: table, identifier: [analytics, orders]}`. Each part
   is one name, quoted as one identifier, so a dot inside it is part of the

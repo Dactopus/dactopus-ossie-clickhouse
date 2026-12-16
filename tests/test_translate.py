@@ -39,9 +39,12 @@ def test_pick_prefers_sql():
 
 
 def test_an_ossie_sql_entry_is_opaque():
-    # apache/ossie#868: an OSSIE_SQL_2026 entry of nonportable_dialects is read like DAX
-    assert pick_expression(dialects(OSSIE_SQL_2026="o", ANSI_SQL="a")) == "a"
+    # apache/ossie#868: an OSSIE_SQL_2026 entry of nonportable_dialects is opaque like DAX
     assert pick_expression(dialects("s", OSSIE_SQL_2026="o")) == "s"
+    # ... but it is not skipped for another entry: that would change the answer unannounced
+    for other in ("ANSI_SQL", "CLICKHOUSE"):
+        with pytest.raises(ValueError, match="the entries beside it are not read in its place"):
+            pick_expression(dialects(OSSIE_SQL_2026="o", **{other: "a"}))
     with pytest.raises(ValueError, match="OSSIE_SQL_2026 entry is opaque, move its text to `sql`"):
         pick_expression(dialects(OSSIE_SQL_2026="o"))
 

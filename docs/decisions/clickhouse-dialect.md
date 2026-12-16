@@ -16,8 +16,11 @@ A text in `CLICKHOUSE` is read where the SQL the executor sends to
 ClickHouse is the text as written, give or take the differences below,
 and refused elsewhere with the construct named and what to write
 instead. `sql` is read first, then `ANSI_SQL` and `CLICKHOUSE`. An
-`OSSIE_SQL_2026` entry is opaque since apache/ossie#868, so it stops
-neither: it is ignored, like any dialect this executor does not read.
+`OSSIE_SQL_2026` entry is opaque since apache/ossie#868 and is ignored
+beside an `sql`. Without `sql`, an expression that has one is refused
+whatever else it has: the entry used to be read first, so the text beside
+it could give another answer than its author wrote (`COUNT(DISTINCT x)`
+beside `uniq(x)`).
 
 `translate.clickhouse_problem` reads the text with SQLGlot's ClickHouse
 dialect and compares it with the SQL it would send, read the same way.

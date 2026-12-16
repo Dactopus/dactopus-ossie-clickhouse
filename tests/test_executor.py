@@ -1,6 +1,7 @@
 """Executor against a ClickHouse test database with a ReplacingMergeTree fact
 table and a dictionary dimension, created here."""
 
+import json
 import re
 import socket
 from pathlib import Path
@@ -23,6 +24,7 @@ from dactopus_ossie_clickhouse.planner import (
 )
 from dactopus_ossie_clickhouse.translate import parse
 from tests.conftest import FakeClickHouse, dictionary_credentials, server_url
+from tests.tpcds_model import TWO_PART
 
 FIXTURE = Path(__file__).parent / "fixtures" / "history.yaml"
 # The server loads a dictionary as the source's USER, default without a password.
@@ -372,6 +374,69 @@ def test_backslash_in_a_column_name(ex, tmp_path):
     assert 'SUM(esc."a\\\\x41")' in r.sql
 
 
+def _object_sources(text: str, **sources) -> str:
+    """The fixture with a dataset's source as an object, `kind: table` and its parts."""
+    for old, parts in sources.items():
+        block = "source:\n      kind: table\n      identifier: " + json.dumps(parts)
+        text = text.replace(f"source: ossie_test.{old}\n", block + "\n")
+    return text
+
+
+def test_a_source_as_an_object_reads_the_table(ex, tmp_path):
+    """The object form of `source`, `kind: table` and its parts (apache/ossie 225f0d1), reads
+    what the string form reads: database and table, quoted as one identifier each."""
+    text = _object_sources(
+        FIXTURE.read_text(), orders=["ossie_test", "orders"], country=["ossie_test", "country"]
+    )
+    p = tmp_path / "object.yaml"
+    p.write_text(text)
+    r = Executor(ex.client, load_model(p)).execute(
+        Query(metrics=("revenue",), dimensions=("country.name",))
+    )
+    assert 'FROM "ossie_test"."orders" AS orders FINAL' in r.sql
+    assert "dictGetOrNull('ossie_test.country', 'name'" in r.sql
+    assert set(r.rows) == {(None, 30.0), ("France", 20.0), ("Germany", 15.0)}
+
+
+def test_each_part_of_an_object_source_is_one_identifier(ex, tmp_path):
+    """A dot inside a part is part of the name, not a separator: `a.b` is a table of that
+    name, quoted as one identifier, where the string form would split it."""
+    ex.client.command("DROP TABLE IF EXISTS ossie_test.`orders.v2`")
+    ex.client.command(
+        "CREATE TABLE ossie_test.`orders.v2` ENGINE = MergeTree ORDER BY order_id"
+        " AS SELECT * FROM ossie_test.orders FINAL"
+    )
+    try:
+        text = _object_sources(FIXTURE.read_text(), orders=["ossie_test", "orders.v2"])
+        p = tmp_path / "dot.yaml"
+        p.write_text(text)
+        r = Executor(ex.client, load_model(p)).execute(Query(metrics=("revenue",)))
+        assert 'FROM "ossie_test"."orders.v2" AS orders' in r.sql
+        assert r.rows == [(65.0,)]
+    finally:
+        ex.client.command("DROP TABLE IF EXISTS ossie_test.`orders.v2`")
+
+
+def test_a_source_of_three_parts_is_not_read_with_one_dropped(ex, tmp_path):
+    """Both forms: ClickHouse has a database and a table, and no schema between them. The
+    dataset is not readable and `check` says why; it is never read as `db.table`."""
+    string = FIXTURE.read_text().replace(
+        "source: ossie_test.country\n", "source: ossie_test.public.country\n"
+    )
+    objects = _object_sources(FIXTURE.read_text(), country=["ossie_test", "public", "country"])
+    for name, text in (("string", string), ("object", objects)):
+        p = tmp_path / f"{name}.yaml"
+        p.write_text(text)
+        e = Executor(ex.client, load_model(p))
+        problems = e.check()
+        assert any(
+            "dataset 'country': ClickHouse has only a database and a table: drop the schema "
+            "from source 'ossie_test.public.country'" in x
+            for x in problems
+        ), (name, problems)
+        assert "country" not in {d.name for d in e.model.datasets}, name
+
+
 def test_query_sources_are_not_introspected(ex, tmp_path):
     p = tmp_path / "query.yaml"
     p.write_text(re.sub(r"source: ossie_test\.\w+", "source: SELECT 1", FIXTURE.read_text()))
@@ -646,7 +711,7 @@ def test_https_to_a_plain_server_fails(clickhouse):
 
 # --- connecting (#62) --------------------------------------------------------------
 
-FIXTURE_MODEL = Path(__file__).parent / "fixtures" / "tpcds.yaml"
+FIXTURE_MODEL = TWO_PART
 
 
 def _connect_error(capsys, url: str) -> str:

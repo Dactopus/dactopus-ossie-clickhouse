@@ -15,8 +15,9 @@ from dactopus_ossie_clickhouse.cli import main
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.model import check_model, join_problems, overrides, time_zone
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query
+from tests.tpcds_model import TWO_PART
 
-FIXTURE = Path(__file__).parent / "fixtures" / "tpcds.yaml"
+FIXTURE = TWO_PART  # the example with its sources of three parts read as two, tests/tpcds_model.py
 # Aggregates of two datasets and a bare column: refused in every question (#653, 5.2).
 REFUSED_METRIC = {
     "name": "staff_noise",
@@ -105,6 +106,30 @@ def test_wrong_version(tmp_path, tpcds):
     assert problems_of(tmp_path, tpcds) == [
         "unsupported version '9.9.9'; this build supports '0.3.0.dev0'"
     ]
+
+
+def test_a_source_as_an_object_loads(tmp_path, tpcds):
+    """`source` is a string or an object of `kind: table` with its parts (apache/ossie 225f0d1).
+    The model loads with any number of parts; what ClickHouse reads is the planner's to say."""
+    for parts in (["store_sales"], ["tpcds", "store_sales"], ["tpcds", "public", "store_sales"]):
+        tpcds["datasets"][0]["source"] = {"kind": "table", "identifier": parts}
+        doc = load_model(write(tmp_path, tpcds))
+        assert doc.datasets[0].source.identifier == parts
+
+
+@pytest.mark.parametrize("kind", ["view", "query", "TABLE"])
+def test_a_source_of_another_kind_is_refused_naming_it(tmp_path, tpcds, kind):
+    tpcds["datasets"][0]["source"] = {"kind": kind, "identifier": ["tpcds", "store_sales"]}
+    assert problems_of(tmp_path, tpcds) == [
+        f"datasets.0.source.OssieTableSource.kind: source kind {kind!r} is not supported, "
+        "only 'table'"
+    ]
+
+
+def test_a_source_object_without_parts_is_refused(tmp_path, tpcds):
+    tpcds["datasets"][0]["source"] = {"kind": "table", "identifier": []}
+    (problem,) = problems_of(tmp_path, tpcds)
+    assert problem.startswith("datasets.0.source.OssieTableSource.identifier: ")
 
 
 def test_supported_version_is_the_sdk_version():

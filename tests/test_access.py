@@ -14,6 +14,7 @@ from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.planner import PlanError, Query
 from tests.conftest import unavailable
 from tests.test_executor import FIXTURE, SETUP
+from tests.tpcds_model import TWO_PART
 
 USERS = """
 DROP USER IF EXISTS ossie_analyst, ossie_clerk, ossie_local;
@@ -35,7 +36,7 @@ POLICY = Path(__file__).parent / "fixtures" / "policy.yaml"
 
 # --- pure trimming, no server -------------------------------------------------
 
-MODEL = load_model(Path(__file__).parent / "fixtures" / "tpcds.yaml")
+MODEL = load_model(TWO_PART)
 
 
 def test_restrict_cascades():
@@ -78,7 +79,7 @@ def _source_metrics_model(tmp_path):
     that transforms a column."""
     import yaml
 
-    data = yaml.safe_load((Path(__file__).parent / "fixtures" / "tpcds.yaml").read_text())
+    data = yaml.safe_load(TWO_PART.read_text())
     customer = next(d for d in data["datasets"] if d["name"] == "customer")
     customer["fields"].append(
         {"name": "email_lower", "expression": {"sql": "lower(c_email_address)"}}

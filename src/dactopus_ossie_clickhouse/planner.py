@@ -32,6 +32,7 @@ from dactopus_ossie_clickhouse._vendor.ossie import (
     OssieField,
     OssieMetric,
     OssieSemanticModel,
+    OssieTableSource,
 )
 from dactopus_ossie_clickhouse.model import (
     SOURCE_QUALIFIER,
@@ -96,7 +97,7 @@ _QUOTED = r"`(?:[^`]|``)+`|\"(?:[^\"]|\"\")+\""  # non-empty, a doubled quote in
 # A quoted identifier, or unquoted text without a quote, space, `;`, parenthesis
 # or dot.
 _PART = re.compile(rf"{_QUOTED}|[^\s`\"'();.]+")
-_SOURCE = re.compile(rf"(?:{_PART.pattern})(?:\.(?:{_PART.pattern})){{0,2}}")
+_SOURCE = re.compile(rf"(?:{_PART.pattern})(?:\.(?:{_PART.pattern}))*")
 # Where a space or parenthesis does not mark a query: quoted names and string
 # literals (group 1), comments.
 _INERT = re.compile(rf"({_QUOTED}|'(?:[^'\\]|\\.|'')*')|--.*|/\*[\s\S]*?\*/")
@@ -181,14 +182,43 @@ def order_item(item: str) -> tuple[str, bool]:
     return text, False
 
 
-def source_table(source: str) -> exp.Table:
-    """Ossie source (`db.schema.table`, `db.table`, `table`) to a ClickHouse table.
+def source_table(source: str | OssieTableSource) -> exp.Table:
+    """Ossie source to a ClickHouse table: a string (`db.table`, `table`) or an object of
+    `kind: table` whose `identifier` lists the parts, a database and a table or a table.
 
-    Parts may be quoted with backticks or double quotes; `.db` and `.name` of
-    the result are unquoted, and the emitted SQL keeps the quotes."""
-    parts = [exp.to_identifier(name, quoted=quoted or None) for name, quoted in _parts(source)]
-    # ClickHouse has no schema level: keep database and table, drop the middle.
+    ClickHouse has a database and a table and no schema level between them, so a source
+    of three parts or more is refused, in both forms, never read with a part dropped.
+
+    In a string, parts may be quoted with backticks or double quotes. In an object each
+    part is one name as stored (spec, "Source"), a dot inside it literal, and is always
+    quoted in the emitted SQL, so `select` and `a.b` are one identifier each. `.db` and
+    `.name` of the result are unquoted, and the emitted SQL keeps the quotes."""
+    if isinstance(source, str):
+        named = [(name, quoted or None) for name, quoted in _parts(source)]
+    else:
+        if source.kind != "table":
+            raise PlanError(f"source kind {source.kind!r} is not supported, only 'table'")
+        named = [(name, True) for name in source.identifier]
+    if len(named) > 2:
+        raise PlanError(
+            f"ClickHouse has only a database and a table: drop the schema from source "
+            f"{source_text(source)!r}, which has {len(named)} parts, leaving 'database.table'"
+        )
+    parts = [exp.to_identifier(name, quoted=quoted) for name, quoted in named]
     return exp.table_(parts[-1], db=parts[0] if len(parts) > 1 else None)
+
+
+def source_text(source: str | OssieTableSource) -> str:
+    """A source as a message shows it: a string as written, an object's parts joined by
+    dots, a part with anything but letters, digits and underscores in double quotes."""
+    if isinstance(source, str):
+        return source
+    return ".".join(
+        part
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part)
+        else '"' + part.replace('"', '""') + '"'
+        for part in source.identifier
+    )
 
 
 @cache
@@ -214,7 +244,7 @@ def _parts(source: str) -> tuple[tuple[str, bool], ...]:
     )
 
 
-def source_name(source: str) -> str:
+def source_name(source: str | OssieTableSource) -> str:
     """`db.table` unquoted, as dictGet* takes a dictionary's name."""
     t = source_table(source)
     return f"{t.db}.{t.name}" if t.db else t.name

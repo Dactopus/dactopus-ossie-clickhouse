@@ -537,9 +537,6 @@ _DATE_PARTS = "year, quarter, month, week, day, hour, minute, second"
     [
         "millisecond",  # ClickHouse answers it; the spec has no such part
         "microsecond",
-        "'day'",  # the spec writes the part unquoted ("Date Difference")
-        '"day"',
-        "'DAY'",
         "d",
         "dd",
         "yy",
@@ -566,6 +563,18 @@ def test_datediff_refuses_a_part_outside_the_spec(part):
         parse(f"x + DATEDIFF({part}, a, b)", question=True)
 
 
+@pytest.mark.parametrize("part, fix", [("'day'", "day"), ('"day"', "day"), ("'MONTH'", "month")])
+def test_datediff_names_the_form_of_a_part_of_the_spec_written_otherwise(part, fix):
+    # Spec, "Date Difference": the part is unquoted. A part that is one of the eight in
+    # another form is told the fix, not the list of parts.
+    with pytest.raises(ValueError) as e:
+        parse(f"DATEDIFF({part}, a, b)")
+    assert f"DATEDIFF takes the part without quotes: write {fix}:" in str(e.value)
+    assert "is not one of" not in str(e.value)
+    with pytest.raises(ValueError, match="DATEDIFF takes the part without quotes"):
+        parse(f"x + DATEDIFF({part}, a, b)", question=True)
+
+
 @pytest.mark.parametrize(
     "part", ["year", "quarter", "month", "week", "day", "hour", "minute", "second", "DAY", "Month"]
 )
@@ -578,9 +587,6 @@ def test_datediff_reads_the_spec_parts_in_any_case(part):
     [
         "millisecond",  # ClickHouse answers it; the spec has no such part
         "microsecond",
-        "'day'",  # the spec writes the part unquoted ("Date Arithmetic")
-        '"day"',
-        "'DAY'",
         "d",
         "dd",
         "yy",
@@ -602,6 +608,17 @@ def test_dateadd_refuses_a_part_outside_the_spec(part):
         parse(f"DATEADD({part}, 1, a) > b", question=True)
 
 
+@pytest.mark.parametrize("part, fix", [("'day'", "day"), ('"day"', "day"), ("'DAY'", "day")])
+def test_dateadd_names_the_form_of_a_part_of_the_spec_written_otherwise(part, fix):
+    # Spec, "Date Arithmetic": DATEADD takes the part unquoted, as DATEDIFF does.
+    with pytest.raises(ValueError) as e:
+        parse(f"DATEADD({part}, 1, a)")
+    assert f"DATEADD takes the part without quotes: write {fix}:" in str(e.value)
+    assert "is not one of" not in str(e.value)
+    with pytest.raises(ValueError, match="DATEADD takes the part without quotes"):
+        parse(f"DATEADD({part}, 1, a) > b", question=True)
+
+
 @pytest.mark.parametrize(
     "part", ["year", "quarter", "month", "week", "day", "hour", "minute", "second", "DAY", "Month"]
 )
@@ -619,9 +636,6 @@ def test_dateadd_reads_the_spec_parts_in_any_case(part):
         "'dayofyear'",
         "''",
         "'day '",
-        "day",  # the spec writes DATE_TRUNC's part as a string, unlike DATEDIFF's
-        "DAY",
-        '"day"',
         "part",
         "t.day",
         "1",
@@ -639,6 +653,18 @@ def test_date_trunc_refuses_a_part_outside_the_spec(part):
         in str(e.value)
     )
     with pytest.raises(ValueError, match="DATE_TRUNC part"):
+        parse(f"DATE_TRUNC({part}, a, 'UTC') > b", question=True)
+
+
+@pytest.mark.parametrize("part, fix", [("day", "day"), ("DAY", "day"), ('"day"', "day")])
+def test_date_trunc_names_the_form_of_a_part_of_the_spec_written_otherwise(part, fix):
+    # The spec writes DATE_TRUNC's part as a string, unlike DATEDIFF's; the bare `day`
+    # dateTrunc also reads is refused with the fix.
+    with pytest.raises(ValueError) as e:
+        parse(f"DATE_TRUNC({part}, a)")
+    assert f"DATE_TRUNC takes the part as a string: write '{fix}':" in str(e.value)
+    assert "is not one of" not in str(e.value)
+    with pytest.raises(ValueError, match="DATE_TRUNC takes the part as a string"):
         parse(f"DATE_TRUNC({part}, a, 'UTC') > b", question=True)
 
 

@@ -25,18 +25,25 @@ def dialects(sql: str | None = None, **kw) -> OssieExpression:
     return OssieExpression(sql=sql, nonportable_dialects=entries or None)
 
 
-def test_pick_prefers_ossie_sql_then_ansi():
-    assert pick_expression(dialects(ANSI_SQL="a", OSSIE_SQL_2026="o")) == "o"
+def test_pick_reads_ansi_sql_and_no_other_dialect_but_clickhouse():
     assert pick_expression(dialects(DAX="x", ANSI_SQL="a")) == "a"
     with pytest.raises(ValueError, match="has DAX"):
         pick_expression(dialects(DAX="x"))
 
 
 def test_pick_prefers_sql():
-    # spec, "Expression": sql is authoritative over an OSSIE_SQL_2026 entry
+    # spec, "Expression": the top-level sql is the only portable form
     assert pick_expression(dialects("s")) == "s"
     assert pick_expression(dialects("s", DAX="x")) == "s"
-    assert pick_expression(dialects("s", OSSIE_SQL_2026="o", ANSI_SQL="a")) == "s"
+    assert pick_expression(dialects("s", ANSI_SQL="a")) == "s"
+
+
+def test_an_ossie_sql_entry_is_opaque():
+    # apache/ossie#868: an OSSIE_SQL_2026 entry of nonportable_dialects is read like DAX
+    assert pick_expression(dialects(OSSIE_SQL_2026="o", ANSI_SQL="a")) == "a"
+    assert pick_expression(dialects("s", OSSIE_SQL_2026="o")) == "s"
+    with pytest.raises(ValueError, match="OSSIE_SQL_2026 entry is opaque, move its text to `sql`"):
+        pick_expression(dialects(OSSIE_SQL_2026="o"))
 
 
 def test_pick_reads_any_dialect_name():

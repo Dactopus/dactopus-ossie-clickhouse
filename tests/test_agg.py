@@ -266,7 +266,6 @@ def test_agg_is_checked_in_every_capitalization(call):
     "dialects",
     [
         None,  # the top-level sql
-        [{"dialect": "OSSIE_SQL_2026", "expression": "AGG(orders.revenue)"}],
         [{"dialect": "ANSI_SQL", "expression": "AGG(orders.revenue)"}],
     ],
 )

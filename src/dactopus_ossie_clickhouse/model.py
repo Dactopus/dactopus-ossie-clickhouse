@@ -33,11 +33,14 @@ from dactopus_ossie_clickhouse._vendor.ossie import (
 
 SUPPORTED_VERSION = "0.3.0.dev0"
 # Dialects of a `nonportable_dialects` entry this executor reads, in order of preference. The
-# expression's own `sql` comes before them (expression_choice). CLICKHOUSE is
-# ClickHouse's own SQL, read only where it means what the spec's reading means
-# (translate.clickhouse_problem, docs/decisions/clickhouse-dialect.md).
+# expression's own `sql`, the only portable form, comes before them (expression_choice). An
+# OSSIE_SQL_2026 entry is opaque like any other since apache/ossie#868, so it is not listed:
+# its text belongs in `sql`. ANSI_SQL stays readable as the portable reading, though the spec
+# leaves it opaque. CLICKHOUSE is ClickHouse's own SQL, read only where it means what the
+# spec's reading means (translate.clickhouse_problem, docs/decisions/clickhouse-dialect.md).
 CLICKHOUSE_DIALECT = "CLICKHOUSE"
-SUPPORTED_DIALECTS = ("OSSIE_SQL_2026", "ANSI_SQL", CLICKHOUSE_DIALECT)
+OSSIE_SQL_DIALECT = "OSSIE_SQL_2026"
+SUPPORTED_DIALECTS = ("ANSI_SQL", CLICKHOUSE_DIALECT)
 # The nonportable_extensions namespace this project owns (docs/model-authoring.md):
 # a data object on a dataset or on the model, with these keys and values.
 VENDOR = "CLICKHOUSE"
@@ -624,9 +627,9 @@ def expression_choice(expression: OssieExpression) -> tuple[str, str] | None:
     """The dialect and the text of ``expression`` this executor reads, or None if it
     has none; the dialect of the expression's own `sql` is "sql".
 
-    The spec's portable `sql` (OSSIE_SQL_2026) wins over an OSSIE_SQL_2026 entry in
-    `nonportable_dialects` ("Expression"). Without it, an entry in SUPPORTED_DIALECTS; any other
-    dialect is opaque to Ossie and to this executor.
+    The spec's portable `sql` is the only portable form ("Expression"). Without it, an
+    entry in SUPPORTED_DIALECTS, in that order; any other dialect, an OSSIE_SQL_2026 entry
+    included, is opaque to Ossie and to this executor.
     """
     if expression.sql is not None:
         return "sql", expression.sql
@@ -635,7 +638,13 @@ def expression_choice(expression: OssieExpression) -> tuple[str, str] | None:
 
 
 def dialects_of(expression: OssieExpression) -> str:
-    return ", ".join(sorted(d.dialect for d in expression.nonportable_dialects or []))
+    """The dialects of an expression's entries, for a message; an OSSIE_SQL_2026 entry
+    comes with what to do about it (apache/ossie#868)."""
+    found = sorted(d.dialect for d in expression.nonportable_dialects or [])
+    text = ", ".join(found)
+    if OSSIE_SQL_DIALECT in found:
+        text += f"; the {OSSIE_SQL_DIALECT} entry is opaque, move its text to `sql`"
+    return text
 
 
 def _dialect_check(what: str, expression: OssieExpression) -> list[str]:
@@ -643,7 +652,7 @@ def _dialect_check(what: str, expression: OssieExpression) -> list[str]:
         return []
     return [
         f"{what}: no expression in a supported dialect (has {dialects_of(expression)}; "
-        "need sql, or a dialect OSSIE_SQL_2026, ANSI_SQL or CLICKHOUSE)"
+        "need sql, or a dialect ANSI_SQL or CLICKHOUSE)"
     ]
 
 

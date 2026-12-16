@@ -490,6 +490,19 @@ def test_a_clickhouse_text_that_chains_is_read_as_clickhouse_reads_it():
         assert clickhouse_problem(text) is None, text
 
 
+@pytest.mark.parametrize("text", ["x = y IS NULL", "FALSE = NULL IS NULL", "a = b IS NOT NULL"])
+def test_a_clickhouse_chain_the_executor_would_group_otherwise_is_refused(text):
+    # ClickHouse reads `x = y IS NULL` as `(x = y) IS NULL`; the SQL sent groups the IS
+    # first, as the grammar does. Advising to write what is sent would change the meaning,
+    # so the message says to parenthesize it as meant.
+    problem = clickhouse_problem(text)
+    assert problem is not None
+    assert "a chain of comparisons" in problem and "write that" not in problem
+    assert "parenthesize it as you mean it, e.g. `(x = y) IS NULL`" in problem
+    assert clickhouse_problem("(x = y) IS NULL") is None
+    assert clickhouse_problem("x = (y IS NULL)") is None
+
+
 _DATE_PARTS = "year, quarter, month, week, day, hour, minute, second"
 
 

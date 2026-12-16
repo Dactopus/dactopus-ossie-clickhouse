@@ -1,1 +1,1 @@
-apache-ossie @ git+https://github.com/apache/ossie.git@d4a03935ed6a42d964ec9d0c1733201a180030b3#subdirectory=python
+apache-ossie @ git+https://github.com/apache/ossie.git@225f0d1b666db3e32137b899aff8777097f5d960#subdirectory=python

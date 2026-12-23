@@ -206,6 +206,12 @@ def test_a_text_clickhouse_reads_otherwise_is_refused_by_name(tmp_path, text, co
     assert fields["orders.f"].startswith("written for ClickHouse")
 
 
+@pytest.mark.parametrize("dialect", [ch, sql])
+def test_a_text_sqlglot_fails_on_is_reported_as_untranslatable(tmp_path, dialect):
+    fields, _ = untranslatable(with_field(tmp_path, dialect("{:}")))
+    assert "cannot parse" in fields["orders.f"]
+
+
 def test_a_refused_field_is_hidden_and_named_by_the_executor(tmp_path):
     model = with_field(tmp_path, ch("length(status)"))
     columns = {"id", "customer_id", "status", "amount", "created_at"}

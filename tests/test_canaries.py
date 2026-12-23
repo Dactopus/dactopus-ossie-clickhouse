@@ -241,6 +241,19 @@ def test_sqlglot_offsets_the_index_of_a_container_it_types(text, sent):
     )
 
 
+def test_sqlglot_fails_on_a_brace_with_a_colon_alone():
+    try:
+        sqlglot.parse_one("{:}", read=OssieSQL)
+    except AttributeError:
+        return
+    except sqlglot.errors.SqlglotError:
+        pass
+    pytest.fail(
+        f"SQLGlot {sqlglot.__version__} reads '{{:}}' without an AttributeError: parse() in "
+        "translate.py need not catch it"
+    )
+
+
 def test_sqlglot_reads_count_star_as_a_count_of_a_star():
     # What _vendor_syntax in translate.py allows of `*`: the Star that is the argument of a Count.
     star = sqlglot.parse_one("COUNT(*) FILTER (WHERE a > 1)", read=OssieSQL).find(exp.Star)

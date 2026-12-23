@@ -25,7 +25,9 @@ upgrade.
     metric or question that wrote it to be hidden or refused, and check
     the numbers it gave. Write the frame without `EXCLUDE` and, to leave the
     current row out of a `SUM`, subtract the row's own value:
-    `SUM(x) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) - x`.
+    `SUM(x) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) -
+    COALESCE(x, 0)`. A row with no other value in its frame gives 0 there,
+    where `EXCLUDE CURRENT ROW` gives NULL.
   - A list with an element left out: `x IN (,1, 9)`, `COALESCE(x,,,9)`,
     `CAST(x AS DECIMAL(,2))`, `PARTITION BY ,y`. Remove the extra comma.
   - A window frame with a bound missing: `ROWS`, `ROWS BETWEEN 1

@@ -100,7 +100,8 @@ Translation:
 - Rewrites work on the SQLGlot AST, never on SQL text. Emitted SQL uses
   physical names as the model writes them; name resolution is
   case-insensitive.
-- `rewrite_tree` parenthesizes every operator under another operator.
+- `rewrite_tree` parenthesizes every operator under another operator or
+  under a subscript.
   Code that puts an operator under another after `rewrite_tree`
   parenthesizes it itself (`exp.and_` does).
 - ClickHouse specifics (`FINAL`, dictionaries, the server's functions)

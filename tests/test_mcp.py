@@ -267,6 +267,19 @@ async def test_query_and_error(client):
     assert "\n" not in r.structured_content["error"]
 
 
+@pytest.mark.anyio
+async def test_an_empty_answer_names_its_columns(client):
+    # No row comes back with no header in the Native response (GitHub issue 121); the
+    # tool's columns are those of the same question with rows.
+    asked = {"metrics": ["total_sales"], "dimensions": ["item.i_category"]}
+    full = (await client.call_tool("query", {**asked, "limit": 3})).structured_content
+    empty = (
+        await client.call_tool("query", {**asked, "filters": ["date_dim.d_year = 1"]})
+    ).structured_content
+    assert full["rows"] and empty["rows"] == [] and empty["row_count"] == 0
+    assert empty["columns"] == full["columns"] == ["i_category", "total_sales"]
+
+
 def _text(r) -> str:
     return " ".join(c.text for c in r.content)
 

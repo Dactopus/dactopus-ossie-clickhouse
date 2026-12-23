@@ -125,6 +125,45 @@ def test_final_follows_the_engine_of_the_stored_rows(orders, under, final):
         assert undecided == []
 
 
+@pytest.mark.parametrize("limit", [None, 5])
+@pytest.mark.parametrize("dimensions", [("country.name",), ("orders.country_code",)])
+def test_an_answer_with_no_rows_has_the_columns_and_types_of_one_with_rows(ex, dimensions, limit):
+    """The Native response of a query with no row has no header, so the client reports no
+    columns (GitHub issue 121); the executor asks the server what the query returns, with
+    its SETTINGS: join_use_nulls makes the joined country.name Nullable."""
+    with_rows = ex.execute(Query(metrics=("revenue",), dimensions=dimensions, limit=limit))
+    empty = ex.execute(
+        Query(
+            metrics=("revenue",),
+            dimensions=dimensions,
+            filters=("orders.amount < 0",),
+            limit=limit,
+        )
+    )
+    assert with_rows.rows
+    assert empty.rows == [] and not empty.truncated
+    assert empty.columns and (empty.columns, empty.types) == (with_rows.columns, with_rows.types)
+    if dimensions == ("country.name",):
+        assert empty.types[0] == "Nullable(String)"
+
+
+def test_an_answer_with_rows_asks_the_server_once(ex, monkeypatch):
+    asked = []
+    query = ex.client.query
+
+    def spy(sql, *args, **kwargs):
+        asked.append(sql)
+        return query(sql, *args, **kwargs)
+
+    monkeypatch.setattr(ex.client, "query", spy)
+    assert ex.execute(Query(metrics=("revenue",), dimensions=("country.name",))).rows
+    assert len(asked) == 1 and not asked[0].startswith("DESCRIBE")
+    ex.execute(
+        Query(metrics=("revenue",), dimensions=("country.name",), filters=("orders.amount < 0",))
+    )
+    assert len(asked) == 3 and asked[2] == f"DESCRIBE TABLE ({asked[1]})"
+
+
 def test_view_target_unknown_before_clickhouse_26_6():
     class Older(FakeClickHouse):
         def query(self, sql, parameters=None):

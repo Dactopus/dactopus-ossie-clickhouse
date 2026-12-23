@@ -207,3 +207,15 @@ def test_a_filter_over_two_datasets_is_answered_when_one_metric_reaches_both(ex)
         ex.execute(q)
     orders_only = Query(("orders.total_amount",), q.dimensions, q.filters)
     assert ex.execute(orders_only).rows == [("EAST", 200)]
+
+
+def test_an_answer_with_no_rows_keeps_its_columns_and_types(ex):
+    """GitHub issue 121: a05 asks for the order amount by region, a13 adds the filter FALSE.
+    The Native response of an empty answer has no header, so the client reports no columns;
+    the executor asks the server what the query returns."""
+    control = ex.execute(question("a05"))
+    empty = ex.execute(question("a13"))
+    assert control.rows
+    assert empty.rows == []
+    assert (empty.columns, empty.types) == (control.columns, control.types)
+    assert empty.types == ["Nullable(String)", "Nullable(Int64)"]

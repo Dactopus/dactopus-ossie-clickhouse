@@ -1531,6 +1531,34 @@ def test_a_column_named_as_an_operator_takes_not_in(text):
         assert isinstance(parse(text, **kwargs), exp.Not)
 
 
+# A name after a dot is a name, also where the word is a keyword that a comma may not
+# follow.
+NAMED_AS_A_KEYWORD = [
+    "COALESCE(t.distinct, 1)",
+    "t.x IN (t.distinct, 1)",
+    "COUNT(DISTINCT t.distinct, t.x)",
+    "SUM(t.x) OVER (ORDER BY t.distinct, t.x)",
+    "COALESCE(t.partitioned_by, 1)",
+    "t.x IN (t.partitioned_by, 1)",
+    "COUNT(DISTINCT t.partitioned_by, t.x)",
+    "SUM(t.x) OVER (ORDER BY t.partitioned_by, t.x)",
+]
+
+
+@pytest.mark.parametrize("text", NAMED_AS_A_KEYWORD)
+def test_a_column_named_as_a_keyword_can_come_before_a_comma(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        parse(text, **kwargs)
+    assert clickhouse_problem(text) is None
+
+
+@pytest.mark.parametrize("text", NAMED_AS_A_KEYWORD)
+def test_a_column_named_as_a_keyword_runs_before_a_comma(clickhouse, text):
+    row = "FROM (SELECT 5 AS `distinct`, 6 AS partitioned_by, 7 AS x) AS t"
+    written = clickhouse.query(f"SELECT {text} {row}").result_rows
+    assert clickhouse.query(f"SELECT {to_clickhouse(text)} {row}").result_rows == written
+
+
 # SQLGlot writes `a IS NOT NULL` and `a NOT IN (1)` as a NOT around the predicate: the
 # author wrote no NOT in the place of an operand, and is told of the chain.
 @pytest.mark.parametrize(

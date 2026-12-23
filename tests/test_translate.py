@@ -1316,8 +1316,9 @@ SUBSCRIPT_WAYS = {
     "m['color']": ("arrayElement(m, 'color')", True),
     "date[n]": ("arrayElement(date, n)", True),
     "tags[n + 1]": ("arrayElement(tags, n + 1)", True),
-    # -1 counted from 0 as 1 did: the element before the first, which arrayElement answers
-    # with the default
+    # -1 counted from 0 as 1 did: the element before the first. arrayElement(x, 0) answers it
+    # with the default on a constant array only; on a column the server refuses it (code 135,
+    # "Array indices are 1-based").
     "tags[-1]": ("arrayElement(tags, 0)", False),
     "tags[1 + 1]": ("arrayElement(tags, 3)", False),
     "tags[CAST(1 AS INT)]": ("arrayElement(tags, 2)", False),
@@ -1506,7 +1507,8 @@ OLD_AND_ADVISED = [
     ("tags[n]", "arrayElement(tags, n)", 10),
     ("tags[n + 1]", "arrayElement(tags, n + 1)", 20),
     ("m['color']", "arrayElement(m, 'color')", "red"),
-    ("tags[-1]", "arrayElement(tags, 0)", 0),  # the element before the first: the default
+    # The element before the first: the default, as ONE_ROW's array is a constant.
+    ("tags[-1]", "arrayElement(tags, 0)", 0),
     ("tags[LENGTH(s)]", "arrayElement(tags, LENGTH(s) + 1)", 30),
     ("tags[LENGTH(s) - 1]", "arrayElement(tags, LENGTH(s) - 1 + 1)", 20),
     ("tags[CAST(n AS INT)]", "arrayElement(tags, CAST(n AS INT) + 1)", 20),

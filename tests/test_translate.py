@@ -795,6 +795,12 @@ EMPTY_ELEMENT = [
     "ROW_NUMBER() OVER (ORDER BY x,,y)",
     "PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ,x)",
     "CAST(x AS DECIMAL(,2))",
+    # nothing after the comma
+    "COALESCE(x, )",
+    "x IN (1,)",
+    "x IN (1, 9,)",
+    "SUM(x) OVER (PARTITION BY y, ORDER BY x)",
+    "CAST(x AS DECIMAL(10,))",
 ]
 MISSING_BOUND = [
     "SUM(x) OVER (ORDER BY x ROWS)",
@@ -866,6 +872,7 @@ BETWEEN_FRAME = "ROWS BETWEEN 1 PRECEDING AND CURRENT ROW"
     ("refused", "example", "wrap"),
     [
         ("COALESCE(x,,,9)", "COALESCE(x, 9)", "{}"),
+        ("COALESCE(x, )", "COALESCE(x, 9)", "{}"),
         ("SUM(x) OVER (ORDER BY x ROWS)", BETWEEN_FRAME, "SUM(x) OVER (ORDER BY x {})"),
         ("SUM(x) OVER (ORDER BY x ROWS)", "ROWS 1 PRECEDING", "SUM(x) OVER (ORDER BY x {})"),
         ("SUM(x) OVER w", "OVER (PARTITION BY y ORDER BY x)", "SUM(x) {}"),
@@ -911,10 +918,6 @@ def test_a_valid_form_is_not_taken_for_one_of_those(text):
     # A column named rows or range, a comma or a keyword in a string or a quoted name,
     # NOT where an operand is not required.
     parse(text)
-
-
-def test_a_clickhouse_text_keeps_a_trailing_comma_and_a_tuple():
-    parse(ClickHouseText("x IN (1,)"))
 
 
 # --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------

@@ -868,8 +868,8 @@ def _clickhouse_tail(expression: str, clickhouse_text: bool, joiner: str = ", or
 # where a string, a quoted name or a comment holding a comma or a keyword is not one.
 _EMPTY_ELEMENT = (
     "a list has an element missing (a comma that follows an opening parenthesis, "
-    "another comma or BY, or DISTINCT); write the list without the extra comma, "
-    "as in COALESCE(x, 9)"
+    "another comma, BY or DISTINCT, or has nothing after it); write the list without "
+    "the extra comma, as in COALESCE(x, 9)"
 )
 _FRAME_BOUND = (
     "a window frame needs a bound at each end; write ROWS BETWEEN 1 PRECEDING AND "
@@ -972,6 +972,12 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
                 TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE, TokenType.COMMA,
                 TokenType.PARTITION_BY, TokenType.ORDER_BY, TokenType.DISTINCT,
             )
+        ):  # fmt: skip
+            return _EMPTY_ELEMENT
+        # Nothing after the comma: a closing bracket, or the next clause of a window.
+        if before.token_type == TokenType.COMMA and token.token_type in (
+            TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.R_BRACE,
+            TokenType.PARTITION_BY, TokenType.ORDER_BY,
         ):  # fmt: skip
             return _EMPTY_ELEMENT
     if (problem := _frame_token_problem(expression, tokens)) or clickhouse_text:

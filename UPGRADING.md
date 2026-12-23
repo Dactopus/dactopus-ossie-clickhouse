@@ -12,7 +12,7 @@ release changed:
 new version hides, with the reason; run it on each model after an
 upgrade.
 
-## Unreleased
+## 0.21.0
 
 - Rewrite what Ossie SQL now refuses, in a field, a metric or a question,
   and in an `ANSI_SQL` text, which this executor reads as Ossie SQL.

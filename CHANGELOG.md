@@ -2,6 +2,29 @@
 
 The format follows [Common Changelog](https://common-changelog.org); versions follow [Semantic Versioning](https://semver.org), and while the major version is 0, a minor release may change the Python API. What to change and which answers move when you upgrade: [UPGRADING.md](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/UPGRADING.md). Why each change was made: [docs/decisions/](https://github.com/Dactopus/dactopus-ossie-clickhouse/tree/main/docs/decisions).
 
+## [0.21.0] - 2026-12-24
+
+_A window frame's `EXCLUDE` was ignored and is refused, with other forms Ossie's grammar has none of, and a `CLICKHOUSE` text may subscript an array ([Upgrading](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/UPGRADING.md#0210))._
+
+### Changed
+
+- **Breaking:** Refuse `EXCLUDE` in a window frame, which was dropped, so the frame kept the rows it names and the number was wrong ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [apache/ossie#1100](https://github.com/apache/ossie/pull/1100), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/window-frames.md))
+- **Breaking:** Refuse a list with an element left out or a trailing comma, such as `COALESCE(x,,9)`, which was sent without it ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [apache/ossie#1174](https://github.com/apache/ossie/pull/1174))
+- **Breaking:** Refuse a window frame with a bound missing, such as `ROWS BETWEEN 1 PRECEDING`, which was read as ending at the current row ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [apache/ossie#1154](https://github.com/apache/ossie/pull/1154))
+- **Breaking:** Refuse `NOT` as an operand without parentheses in Ossie SQL, such as `x = NOT a`; write `x = (NOT a)` ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [apache/ossie#1073](https://github.com/apache/ossie/pull/1073))
+- Refuse a named window (`OVER w`), the empty name `""`, and a slice or two indexes in a `CLICKHOUSE` text, naming what to write instead; ClickHouse refused the query ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [apache/ossie#1128](https://github.com/apache/ossie/pull/1128), [apache/ossie#1083](https://github.com/apache/ossie/pull/1083), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/clickhouse-dialect.md))
+- Require `sqlglot>=30.41` ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/sqlglot-bounds.md))
+
+### Added
+
+- Read an integer subscript in a `CLICKHOUSE` text, `tags[1]`, counted from 1 as ClickHouse counts; it was refused ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/clickhouse-dialect.md))
+
+### Fixed
+
+- Return the columns and types of an answer with no rows, in `Result` and the `query` tool; both were empty ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122), [#121](https://github.com/Dactopus/dactopus-ossie-clickhouse/issues/121))
+- Advise the same `arrayElement` index for `x[i]` in Ossie SQL whatever SQLGlot is installed; with 30.41 the advice named the element before ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122))
+- Hide a field or metric with `{:}` in its expression; it stopped the model from loading ([#122](https://github.com/Dactopus/dactopus-ossie-clickhouse/pull/122))
+
 ## [0.20.0] - 2026-12-17
 
 _A model must use Ossie 0.3 names and syntax, a relationship is joined in the direction its cardinality gives, and `GREATEST`, `LEAST` and `Decimal` answers change ([Upgrading](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/UPGRADING.md#0200))._
@@ -481,6 +504,7 @@ _Rewritten functions take only the spec's signature ([Upgrading](https://github.
 
 _First release: Ossie schema `0.2.0.dev0`, tested on ClickHouse 26.x with the TPC-DS reference model._
 
+[0.21.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.21.0
 [0.20.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.20.0
 [0.19.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.19.0
 [0.18.0]: https://github.com/Dactopus/dactopus-ossie-clickhouse/releases/tag/v0.18.0

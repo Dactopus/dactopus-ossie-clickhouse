@@ -1110,7 +1110,9 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     if clickhouse_text:
         return None
     # NOT in a list of IN, or at either end of BETWEEN, unparenthesized; the author's
-    # parentheses are a Paren, SQLGlot's are looked through.
+    # parentheses are a Paren, SQLGlot's are looked through. A NOT around a predicate is
+    # how SQLGlot reads IS NOT NULL, NOT IN, NOT BETWEEN and NOT LIKE: _chain_problem
+    # refuses that operand.
     operands = []
     if isinstance(node, exp.In):
         operands = node.expressions
@@ -1120,7 +1122,11 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
         while isinstance(operand, exp.Paren) and "written" not in operand.meta:
             operand = operand.this
         if isinstance(operand, exp.Not):
-            return _NOT_OPERAND
+            negated = operand.this
+            while isinstance(negated, exp.Paren) and "written" not in negated.meta:
+                negated = negated.this
+            if not isinstance(negated, _PREDICATES):
+                return _NOT_OPERAND
     return None
 
 

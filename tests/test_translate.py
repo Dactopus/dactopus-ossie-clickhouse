@@ -1517,6 +1517,23 @@ def test_a_column_named_as_an_operator_takes_not_in(text):
         assert isinstance(parse(text, **kwargs), exp.Not)
 
 
+# SQLGlot writes `a IS NOT NULL` and `a NOT IN (1)` as a NOT around the predicate: the
+# author wrote no NOT in the place of an operand, and is told of the chain.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x IN (a IS NOT NULL)",
+        "x IN (a NOT IN (1), b)",
+        "x IN (a NOT BETWEEN 1 AND 2)",
+        "x NOT IN (a NOT LIKE 'b')",
+        "x BETWEEN a IS NOT NULL AND b",
+    ],
+)
+def test_a_negated_predicate_as_an_operand_is_a_chain(text):
+    with pytest.raises(ValueError, match="comparisons do not chain"):
+        parse(text)
+
+
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
 def test_ossie_sql_refuses_vendor_syntax(text):
     with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):

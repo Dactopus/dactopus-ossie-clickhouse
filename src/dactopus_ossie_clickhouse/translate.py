@@ -1087,6 +1087,9 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
         return problem
     for i, token in enumerate(tokens[1:], 1):
         before = tokens[i - 1]
+        # t.like is a column: a name after a dot is not an operator.
+        if i > 1 and tokens[i - 2].token_type == TokenType.DOT:
+            continue
         if token.token_type == TokenType.NOT and (
             before.token_type in _OPERATORS
             or (

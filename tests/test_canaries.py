@@ -224,6 +224,16 @@ def test_sqlglot_sends_a_subscript_as_written(text, sent):
     )
 
 
+# SQLGlot has no ternary: it reads the `?` of `a ? 1 : 2` as jsonb's operator and, in
+# brackets, the colon as a slice's. _slice_problem in translate.py tells the two apart by it.
+def test_sqlglot_reads_a_ternary_in_brackets_as_a_slice():
+    index = sqlglot.parse_one("x[a ? 1 : 2]", read=OssieSQL).expressions[0]
+    assert isinstance(index, exp.Slice) and isinstance(index.this, exp.JSONBContainsTopKey), (
+        f"SQLGlot {sqlglot.__version__} reads a ternary in brackets as {index!r}: check "
+        "_slice_problem in translate.py"
+    )
+
+
 # A container SQLGlot can type, an array literal or a cast to an Array, still has 1 added
 # to an integer index. parse() in translate.py therefore sets offset=1 on every subscript of a
 # CLICKHOUSE text, which counts from 1 already, so that the generator adds nothing.

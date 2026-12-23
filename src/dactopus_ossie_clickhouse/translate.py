@@ -776,6 +776,7 @@ _CLICKHOUSE_SLICE = (
 _CLICKHOUSE_INDEXES = (
     "a ClickHouse subscript takes one index; write x[i][j] for element j of element i"
 )
+_TERNARY = "'a ? b : c' is not read; write if(cond, then, else), as in if(a, 1, 2)"
 # The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
 # "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
 # COUNT(DISTINCT *) counts distinct rows, which COUNT(*) never does, so it is told the
@@ -811,26 +812,25 @@ def _array_call_subscript(expression: str, tokens: list[Token], i: int) -> exp.B
     # The type of a cast is not a call: x::Array(String)[1] subscripts the cast.
     if k > 1 and tokens[k - 2].token_type == TokenType.DCOLON:
         return None
-    inner: list[Token] = []
     depth = 0
-    for token in tokens[i:]:
-        depth += (token.token_type == TokenType.L_BRACKET) - (
-            token.token_type == TokenType.R_BRACKET
+    for j in range(i, len(tokens)):
+        depth += (tokens[j].token_type == TokenType.L_BRACKET) - (
+            tokens[j].token_type == TokenType.R_BRACKET
         )
         if depth == 0:
             break
-        inner.append(token)
-    inner = inner[1:]
-    if not inner:
-        return None
-    call = exp.Anonymous(this="array")
-    if any(t.token_type == TokenType.COLON for t in inner):
-        return exp.Bracket(this=call, expressions=[exp.Slice()])
+    # SQLGlot's own reading of the brackets after a column, x: a slice or an index, as for
+    # any subscript.
     try:
-        index = sqlglot.parse_one(expression[inner[0].start : inner[-1].end + 1], read=OssieSQL)
+        subscript = sqlglot.parse_one(
+            "x" + expression[tokens[i].start : tokens[j].end + 1], read=OssieSQL
+        )
     except sqlglot.errors.SqlglotError:
         return None
-    return exp.Bracket(this=call, expressions=[index])
+    if not isinstance(subscript, exp.Bracket) or not subscript.expressions:
+        return None
+    subscript.set("this", exp.Anonymous(this="array"))
+    return subscript
 
 
 def _integer_constant(node: exp.Expression) -> int | None:
@@ -897,10 +897,16 @@ def _plus_one(written: str) -> str:
     return f"({written}) + 1"
 
 
+def _slice_problem(node: exp.Slice, slice_message: str) -> str:
+    """``slice_message``, or the refusal of a ternary: SQLGlot reads the colon of
+    `a ? b : c` as a slice's (a canary in tests/test_canaries.py)."""
+    return _TERNARY if node.find(exp.JSONBContainsTopKey) else slice_message
+
+
 def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: bool) -> str:
     """The refusal of ``bracket``, a subscript, with the form to write instead."""
     if isinstance(bracket.expressions[0], exp.Slice):
-        return _SLICE
+        return _slice_problem(bracket.expressions[0], _SLICE)
     # Only a column is named: SQLGlot's text of another subject (F(x) for f(x)) is not the
     # one written, and a literal in it would be refused again. A placeholder such as `x`
     # would be read as a column, which the expression may have.
@@ -1140,7 +1146,7 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
         return _EMPTY_NAME
     if clickhouse_text:
         if isinstance(node, exp.Slice):
-            return _CLICKHOUSE_SLICE
+            return _slice_problem(node, _CLICKHOUSE_SLICE)
         if isinstance(node, exp.Bracket) and len(node.expressions) > 1:
             return _CLICKHOUSE_INDEXES
         return None

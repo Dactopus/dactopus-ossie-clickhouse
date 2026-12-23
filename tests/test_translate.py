@@ -806,6 +806,16 @@ MISSING_BOUND = [
     "SUM(x) OVER (ORDER BY x ROWS 1 PRECEDING AND)",
     "SUM(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND 1)",
     "SUM(x) OVER (ORDER BY x ROWS UNBOUNDED)",
+    # a later or a nested frame is checked as the first is
+    "SUM(x) OVER (ORDER BY x ROWS 1 PRECEDING) + SUM(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING)",
+    "SUM(x) OVER (ORDER BY SUM(y) OVER (ORDER BY z ROWS) ROWS 1 PRECEDING)",
+    "SUM(x) OVER (ORDER BY SUM(y) OVER (ORDER BY z ROWS 1 PRECEDING) ROWS)",
+    # a name SQLGlot tokenizes as a keyword, or a literal, before the keyword
+    "SUM(x) OVER (PARTITION BY date ROWS)",
+    "SUM(x) OVER (ORDER BY date ROWS)",
+    "SUM(x) OVER (ORDER BY TRUE ROWS)",
+    "SUM(x) OVER (ORDER BY 1 ROWS)",
+    "SUM(x) OVER (ORDER BY 'a' RANGE BETWEEN UNBOUNDED PRECEDING AND)",
 ]
 NAMED_WINDOW = [
     "COUNT(*) OVER w",
@@ -881,6 +891,13 @@ def test_the_example_in_each_of_those_refusals_is_accepted(refused, example, wra
         "SUM(x) OVER (ORDER BY x DESC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)",
         "SUM(x) OVER (ORDER BY x RANGE UNBOUNDED PRECEDING)",
         "SUM(x) OVER (PARTITION BY w ORDER BY w)",
+        "SUM(x) OVER (ORDER BY range, rows)",
+        "SUM(x) OVER (PARTITION BY range ORDER BY rows ROWS 1 PRECEDING)",
+        "SUM(rows) OVER (ORDER BY t.rows)",
+        "SUM(x) OVER (ORDER BY CASE WHEN a THEN 1 END ROWS 1 PRECEDING)",
+        "SUM(x) OVER (ORDER BY date ROWS 1 PRECEDING) + "
+        "SUM(x) OVER (ORDER BY TRUE ROWS CURRENT ROW)",
+        "SUM(x) OVER (ORDER BY SUM(y) OVER (ORDER BY z ROWS 1 PRECEDING) ROWS 1 PRECEDING)",
         "COALESCE(x, ',,', 'a (,b')",
         'f("a,,b", x) IN (1, NOT a OR b)',
         "x IS NOT NULL AND NOT y IN (1)",

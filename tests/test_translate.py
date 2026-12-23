@@ -1422,6 +1422,46 @@ def test_a_slice_in_an_array_literal_is_refused_in_both_kinds_of_text(clickhouse
     assert CLICKHOUSE_TEXT not in str(e.value)
 
 
+# SQLGlot reads the colon of `a ? b : c` in brackets as a slice's. ClickHouse has the
+# ternary, the executor does not read it: if() says the same and is read.
+TERNARY_SUBSCRIPTS = ["tags[a ? 1 : 2]", "array(10, 20)[a ? 1 : 2]", "tags[n > 0 ? 2 : 1]"]
+
+
+@pytest.mark.parametrize("text", [*TERNARY_SUBSCRIPTS, "[a ? 1 : 2]"])
+def test_a_ternary_in_a_clickhouse_text_is_advised_as_if(text):
+    problem = clickhouse_problem(text)
+    assert problem is not None and "if(a, 1, 2)" in problem and "slice" not in problem, problem
+
+
+@pytest.mark.parametrize("text", TERNARY_SUBSCRIPTS)
+def test_a_ternary_subscript_in_ossie_sql_is_not_told_of_a_slice(text):
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    assert "if(a, 1, 2)" in str(e.value) and "slice" not in str(e.value)
+
+
+def test_the_if_advised_for_a_ternary_subscript_returns_what_the_ternary_does(clickhouse):
+    text = "tags[if(a, 1, 2)]"
+    assert clickhouse_problem(text) is None
+    row = "FROM (SELECT [10, 20] AS tags, false AS a)"
+    written = clickhouse.query(f"SELECT tags[a ? 1 : 2] {row}").result_rows
+    assert written == [(20,)]
+    sql = to_clickhouse(parse(ClickHouseText(text)))
+    assert clickhouse.query(f"SELECT {sql} {row}").result_rows == written
+
+
+# A colon inside a map or an inner subscript makes no slice of the outer one.
+@pytest.mark.parametrize(
+    "text", ["array(1, 2)[{'a': 1}['a']]", "array(1, 2)[tags[1:2][1]]", "array(1, 2)[m['1:2']]"]
+)
+def test_a_colon_deeper_in_an_array_subscript_is_no_slice(text):
+    problem = clickhouse_problem(text)
+    assert problem is not None and "arrayElement(array(1, 2), 1)" in problem, problem
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    assert "'x[i]' subscripts" in str(e.value) and "slices are not" not in str(e.value)
+
+
 def test_a_number_index_says_it_counts_from_0_here():
     with pytest.raises(ValueError, match="counts? from 0") as e:
         parse("tags[1]")

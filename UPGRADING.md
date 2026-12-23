@@ -29,7 +29,9 @@ upgrade.
     COALESCE(x, 0)`. A row with no other value in its frame gives 0 there,
     where `EXCLUDE CURRENT ROW` gives NULL.
   - A list with an element left out: `x IN (,1, 9)`, `COALESCE(x,,,9)`,
-    `CAST(x AS DECIMAL(,2))`, `PARTITION BY ,y`. Remove the extra comma.
+    `CAST(x AS DECIMAL(,2))`, `PARTITION BY ,y`, or with a comma and nothing
+    after it: `COALESCE(x, )`, `x IN (1,)`, `PARTITION BY y, ORDER BY x`.
+    Remove the extra comma.
   - A window frame with a bound missing: `ROWS`, `ROWS BETWEEN 1
     PRECEDING`, `ROWS 1 PRECEDING AND`. It used to end at the current row.
     Write both bounds, `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`, or the

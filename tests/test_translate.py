@@ -1323,6 +1323,10 @@ SUBSCRIPT_WAYS = {
     "tags[POSITION('b' IN s)]": ("arrayElement(tags, POSITION('b' IN s) + 1)", False),
     "tags[DATEDIFF(day, d, d)]": ("arrayElement(tags, DATEDIFF(day, d, d) + 1)", False),
     "tags[n::INT]": ("arrayElement(tags, CAST(n AS INT) + 1)", False),
+    # An operator that binds looser than + would take the 1 to its right operand.
+    "tags[5 & 6]": ("arrayElement(tags, (5 & 6) + 1)", False),
+    "tags[5 | 6]": ("arrayElement(tags, (5 | 6) + 1)", False),
+    "tags[1 + 2 & 3]": ("arrayElement(tags, (1 + 2 & 3) + 1)", False),
 }
 
 

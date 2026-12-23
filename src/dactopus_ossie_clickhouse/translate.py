@@ -870,6 +870,14 @@ def _index_as_written(index: exp.Expression, expression: str) -> str:
     return index.sql(dialect=OssieSQL)
 
 
+def _plus_one(written: str) -> str:
+    """``written`` plus 1, for the advice: in parentheses where an operator of it binds
+    looser than +, as & does, and the 1 would go to that operator's right operand."""
+    if isinstance(sqlglot.parse_one(f"{written} + 1", read=OssieSQL), exp.Add):
+        return f"{written} + 1"
+    return f"({written}) + 1"
+
+
 def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: bool) -> str:
     """The refusal of ``bracket``, a subscript, with the form to write instead."""
     if isinstance(bracket.expressions[0], exp.Slice):
@@ -885,7 +893,7 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
         if (constant := _integer_constant(index)) is not None:
             advised = str(constant + 1)
         else:
-            advised = f"{_index_as_written(index, expression)} + 1"
+            advised = _plus_one(_index_as_written(index, expression))
         return (
             f"{_SUBSCRIPT}arrayElement({subject}, {advised}): an integer index counts "
             "from 0 in a subscript here, and arrayElement counts from 1, so add 1 to it"

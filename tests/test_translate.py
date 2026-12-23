@@ -920,6 +920,34 @@ def test_a_valid_form_is_not_taken_for_one_of_those(text):
     parse(text)
 
 
+# A subscript on an array in a CLICKHOUSE text counts from 1, as written. SQLGlot reads
+# `array(1, 2)[1]` as the array literal `[1]` and drops the call, and offsets the index of an
+# array it knows (`[1, 2][1]`, a cast to an Array): neither is sent as written, so each is
+# refused with arrayElement, which the server answers as the text says.
+ARRAY_SUBSCRIPTS = {
+    "array(1, 2)[1]": ("arrayElement(array(1, 2), 1)", 1),
+    "array(1, 2)[2]": ("arrayElement(array(1, 2), 2)", 2),
+    "array(1, 2)[1 + 1]": ("arrayElement(array(1, 2), 1 + 1)", 2),
+    "[1, 2][1]": ("arrayElement([1, 2], 1)", 1),
+    "[1, 2][-1]": ("arrayElement([1, 2], -1)", 2),
+    "CAST([5, 6] AS Array(Int32))[1]": ("arrayElement(CAST([5, 6] AS Array(Int32)), 1)", 5),
+}
+
+
+@pytest.mark.parametrize("text", ARRAY_SUBSCRIPTS)
+def test_a_subscript_on_an_array_in_a_clickhouse_text_is_refused_with_arrayelement(
+    clickhouse, text
+):
+    advised, value = ARRAY_SUBSCRIPTS[text]
+    problem = clickhouse_problem(text)
+    assert problem is not None and "arrayElement" in problem
+    assert clickhouse_problem(advised) is None
+    sql = to_clickhouse(parse(ClickHouseText(advised)))
+    assert clickhouse.query(f"SELECT {sql}").result_rows == [(value,)]
+    # What ClickHouse itself answers to the text as written.
+    assert clickhouse.query(f"SELECT {text}").result_rows == [(value,)]
+
+
 # --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------
 
 STAR = "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows"

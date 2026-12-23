@@ -871,6 +871,10 @@ _EMPTY_ELEMENT = (
     "another comma, BY or DISTINCT, or has nothing after it); write the list without "
     "the extra comma, as in COALESCE(x, 9)"
 )
+_ARRAY_CALL_SUBSCRIPT = (
+    "SQLGlot reads a subscript after array(...) as an array literal and drops the call; "
+    "call arrayElement(array(1, 2), 1)"
+)
 _FRAME_BOUND = (
     "a window frame needs a bound at each end; write ROWS BETWEEN 1 PRECEDING AND "
     "CURRENT ROW, or ROWS 1 PRECEDING for a frame that ends at the current row"
@@ -981,6 +985,14 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
         ):  # fmt: skip
             return _EMPTY_ELEMENT
     if (problem := _frame_token_problem(expression, tokens)) or clickhouse_text:
+        if not problem:
+            # SQLGlot reads `array(1, 2)[1]` as the literal `[1]` and drops the call; Ossie
+            # SQL is refused for the subscript before it gets here.
+            for i, token in enumerate(tokens):
+                if token.token_type == TokenType.L_BRACKET and _array_call_subscript(
+                    expression, tokens, i
+                ):
+                    return _ARRAY_CALL_SUBSCRIPT
         return problem
     for i, token in enumerate(tokens[1:], 1):
         before = tokens[i - 1]

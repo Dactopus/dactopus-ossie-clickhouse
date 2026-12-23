@@ -1668,11 +1668,6 @@ _CLICKHOUSE_READINGS: tuple[tuple[Callable[[exp.Expression, exp.Expression], boo
         "both read alike",
     ),
     (
-        lambda n, _: isinstance(n, exp.Bracket),
-        "an array index counts from 1 in ClickHouse, and SQLGlot would send this one "
-        "shifted; call `arrayElement(array, i)`",
-    ),
-    (
         # round(x, d) with a d that is not a whole number literal is sent as written.
         lambda n, _: isinstance(n, exp.Round) and _round_digits(n) is not None,
         "`round` takes a Float tie to the even neighbour in ClickHouse and away from "

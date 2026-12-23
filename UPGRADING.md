@@ -44,14 +44,14 @@ upgrade.
     ClickHouse reads it.
   - The empty name `""`: write the name between the quotes.
 - Expect the `CLICKHOUSE` text of a field or metric with an integer
-  subscript, `tags[1]`, `tags[-1]`, `splitByChar(',', s)[1]`, to be
-  accepted and sent as written, counting from 1 as ClickHouse does. It was
-  refused. Ossie SQL still refuses `x[i]`, and the advice for an integer
-  index is `arrayElement(x, i + 1)`, as in 0.20.0 (the index counted from 0
-  there).
-- The lower bound of `sqlglot` is now 30.41: SQLGlot 30.40 sent an integer
-  subscript plus 1, which 30.41 no longer does. A tool that pins SQLGlot
-  below 30.41 needs an older release of this package.
+  subscript, `tags[1]`, `tags[-1]`, `splitByChar(',', s)[1]`, `[1, 2][1]`,
+  to be accepted and counted from 1 as written, as ClickHouse counts. It was
+  refused. A subscript directly on `array(...)` is still refused: write
+  `arrayElement(array(1, 2), 1)`. Ossie SQL still refuses `x[i]`, and the
+  advice for an integer index is `arrayElement(x, i + 1)`, as in 0.20.0 (the
+  index counted from 0 there).
+- The lower bound of `sqlglot` is now 30.41. A tool that pins SQLGlot below
+  30.41 needs an older release of this package.
 - An answer with no rows now has its `columns` and `types`, those of the
   same question with rows: `Result.columns` and `Result.types` were empty.
   The executor asks the server for them (`DESCRIBE TABLE` of the query),

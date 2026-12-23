@@ -76,10 +76,16 @@ ClickHouse. Divisions appear in 22 of the 160 public formulas.
 | `CAST('2026-01-01 00:00:00' AS DateTime)` | `toDateTime(..., zone)` | the model's zone instead of the server's |
 | `CAST(s AS LowCardinality(String))` | `CAST(s AS Nullable(LowCardinality(STRING)))` | a type SQLGlot's default dialect does not know; ClickHouse refuses it |
 
-A subscript is not refused: `tags[1]`, `tags[-1]` and `splitByChar(',', s)[1]`
-count from 1 as written. SQLGlot 30.40 sent an integer index plus 1, so they
-were refused; 30.41 sends the index as written, and `sqlglot>=30.41` carries
-it ([sqlglot-bounds.md](sqlglot-bounds.md)).
+A subscript is not refused: `tags[1]`, `tags[-1]`, `splitByChar(',', s)[1]`,
+`[1, 2][1]` and `CAST(x AS Array(String))[1]` are accepted and count from 1 as
+written. SQLGlot adds 1 to an integer index, as for a source that counts from
+0: 30.40 did so for any container, and 30.41.0 still does for one it can type,
+an array literal or a cast to an `Array`, also where the planner puts a field
+with one under a metric's subscript (`[1, 2, 3][1]` sent as `[1, 2, 3][2]`,
+measured on 2026-12-24). `parse()` therefore marks every subscript of a
+`CLICKHOUSE` text as counted from 1, and SQLGlot adds nothing. One form is
+refused: a subscript directly on `array(...)`, which SQLGlot reads as an array
+literal, dropping the call; write `arrayElement(array(1, 2), 1)`.
 
 Each refusal says what to write instead: `lengthUTF8`, `OCTET_LENGTH`,
 `position(needle IN haystack)`, `arrayElement`, `roundBankers` for a

@@ -165,7 +165,6 @@ def test_the_same_text_as_sql_is_read_as_before(tmp_path):
 # --- what is refused, and what is not -------------------------------------------
 
 REFUSED = [
-    ("tags[1]", "an array index"),
     ("position(status, 'a')", "`position(haystack, needle)`"),
     ("length(status)", "`length` counts characters"),
     ("round(amount)", "`round`"),
@@ -214,7 +213,6 @@ def test_a_refusal_says_what_to_write_instead():
     for text, instead in [
         ("length(s)", "lengthUTF8(s)"),
         ("position(s, 'a')", "position('a' IN s)"),
-        ("tags[1]", "arrayElement(tags, 1)"),
         ("round(x, 2)", "roundBankers(x, 2)"),
         ("CAST(s AS LowCardinality(String))", "toLowCardinality(s)"),
         ("dayofyear(d)", "toDayOfYear(d)"),
@@ -260,6 +258,13 @@ ACCEPTED = [
     "status IN ('paid', 'refunded') AND amount > 0",
     "coalesce(discount, 0)",
     "lower(status)",
+    # A subscript counts from 1, as written: SQLGlot 30.41 no longer shifts an integer index.
+    "tags[1]",
+    "tags[-1]",
+    "tags[1 + 1]",
+    "splitByChar(',', status)[1]",
+    "tags[n]",
+    "m['color']",
     # The model's time zone.
     "now()",
     "today()",

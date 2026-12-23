@@ -68,7 +68,6 @@ ClickHouse. Divisions appear in 22 of the 160 public formulas.
 |---|---|---|
 | `length(s)` | `CHAR_LENGTH(s)` | characters instead of bytes; an error for an array |
 | `position(s, 'x')` | `POSITION('x', s)` | the arguments in the other order |
-| `tags[1]` | `tags[2]` | `[i]` is read from 0; the spec has no index |
 | `round(x)`, `round(x, 2)` | an expression of `floor` and `sign` | a `Float64` tie away from zero, not to even |
 | `a % b` | `a - (b * intDiv(a, b))` | `Decimal` scales aligned |
 | `median(x)` | `quantileExactInclusiveOrNull(0.5)(x * 1.0)` | exact instead of approximate |
@@ -76,6 +75,11 @@ ClickHouse. Divisions appear in 22 of the 160 public formulas.
 | `replaceRegexpAll(s, '\\d+', '')` | `'\\\\d+'` | the backslash read as a character, not an escape |
 | `CAST('2026-01-01 00:00:00' AS DateTime)` | `toDateTime(..., zone)` | the model's zone instead of the server's |
 | `CAST(s AS LowCardinality(String))` | `CAST(s AS Nullable(LowCardinality(STRING)))` | a type SQLGlot's default dialect does not know; ClickHouse refuses it |
+
+A subscript is not refused: `tags[1]`, `tags[-1]` and `splitByChar(',', s)[1]`
+count from 1 as written. SQLGlot 30.40 sent an integer index plus 1, so they
+were refused; 30.41 sends the index as written, and `sqlglot>=30.41` carries
+it ([sqlglot-bounds.md](sqlglot-bounds.md)).
 
 Each refusal says what to write instead: `lengthUTF8`, `OCTET_LENGTH`,
 `position(needle IN haystack)`, `arrayElement`, `roundBankers` for a

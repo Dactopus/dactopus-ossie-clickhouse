@@ -384,6 +384,9 @@ ARRAY_FIELDS = {
     "called": (ch("array(a, b)"), "sum", 30),
     "split": (ch("splitByChar(',', csv)"), "max", "7"),
     "plain": (sql("tags"), "sum", 4),
+    # An operator: the subscript is of its result, not of its last operand.
+    "joined": (ch("tags || [a]"), "max", 3),
+    "joined_in_sql": (sql("tags || tags"), "max", 3),
 }
 SUBSCRIPTS = {
     "version": "0.3.0.dev0",

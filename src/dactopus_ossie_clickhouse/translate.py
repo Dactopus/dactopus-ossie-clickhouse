@@ -1630,9 +1630,9 @@ def rewrite_tree(
     SQLGlot prints a tree as it stands, without parentheses for precedence, so an
     operator a rewrite builds or an inlined field or metric brings under another
     operator would be regrouped: ``net * 2``, ``net`` being ``amount - 5``, must not
-    print as ``amount - 5 * 2``. Every operator under another operator ends up in
-    parentheses, except the left operand of the same operator (``a - b - c``), which
-    reads the same without them."""
+    print as ``amount - 5 * 2``. Every operator under another operator, or under a
+    subscript, ends up in parentheses, except the left operand of the same operator
+    (``a - b - c``), which reads the same without them."""
     tree = tree.copy()
     # Bottom-up, so a rewrite that replaces a node still sees its arguments rewritten;
     # Expression.transform does not descend into a replaced node.
@@ -1651,7 +1651,10 @@ def rewrite_tree(
         # dot bind tighter than any operator: `(x LIKE 'a!%') ESCAPE '!'` does not parse.
         if index is not None or isinstance(parent, exp.Escape | exp.Dot):
             continue
-        if not (_operator(node) and _operator(parent)):
+        # A subscript binds tighter than any operator too: a field `a || b` under `f[1]`
+        # must not print as a || b[1].
+        subscripted = isinstance(parent, exp.Bracket) and arg_key == "this"
+        if not (_operator(node) and (subscripted or _operator(parent))):
             continue
         if arg_key == "this" and type(node) is type(parent) and isinstance(node, exp.Binary):
             continue

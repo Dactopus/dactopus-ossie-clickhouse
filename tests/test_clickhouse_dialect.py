@@ -454,7 +454,22 @@ def test_a_subscript_of_an_array_in_a_metric_counts_from_1(subscripts, text, val
     assert rows == [(value,)], sql_
 
 
-def test_a_slice_in_a_clickhouse_text_is_sent_as_written():
-    for text in ["tags[1:2]", "[1, 2, 3][1:2]"]:
-        assert clickhouse_problem(text) is None
-        assert to_clickhouse(parse(ClickHouseText(text))) == text
+# ClickHouse has neither: the server answers either with a syntax error. text: the form
+# the refusal advises for it.
+NO_SUCH_SUBSCRIPT = {
+    "tags[1:2]": "arraySlice(tags, 1, 2)",
+    "tags[2:]": "arraySlice(tags, 2)",
+    "[1, 2, 3][1:2]": "arraySlice([1, 2, 3], 1, 2)",
+    "array(1, 2, 3)[1:2]": "arraySlice(array(1, 2, 3), 1, 2)",
+    "tags[1,2]": "tags[1][2]",
+    "[[1, 2]][1, 2]": "[[1, 2]][1][2]",
+}
+
+
+@pytest.mark.parametrize("text", NO_SUCH_SUBSCRIPT)
+def test_a_slice_or_two_indexes_in_a_clickhouse_text_are_refused(text):
+    advised = NO_SUCH_SUBSCRIPT[text]
+    problem = clickhouse_problem(text)
+    assert problem is not None
+    assert ("arraySlice(x, offset, length)" if ":" in text else "x[i][j]") in problem
+    assert clickhouse_problem(advised) is None

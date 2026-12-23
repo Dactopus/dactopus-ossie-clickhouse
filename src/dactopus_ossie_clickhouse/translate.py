@@ -757,6 +757,15 @@ _SLICE = (
     "'x[a:b]' slices are not part of Ossie SQL; write arraySlice(x, offset, length), "
     "whose offset counts from 1"
 )
+# A CLICKHOUSE text with a subscript ClickHouse has no syntax for, which the server answers
+# with a syntax error.
+_CLICKHOUSE_SLICE = (
+    "ClickHouse has no 'x[a:b]' slice; write arraySlice(x, offset, length), whose offset "
+    "counts from 1"
+)
+_CLICKHOUSE_INDEXES = (
+    "a ClickHouse subscript takes one index; write x[i][j] for element j of element i"
+)
 # The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
 # "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
 # COUNT(DISTINCT *) counts distinct rows, which COUNT(*) never does, so it is told the
@@ -1088,9 +1097,11 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
             # SQLGlot reads `array(1, 2)[1]` as the literal `[1]` and drops the call; Ossie
             # SQL is refused for the subscript before it gets here.
             for i, token in enumerate(tokens):
-                if token.token_type == TokenType.L_BRACKET and _array_call_subscript(
-                    expression, tokens, i
+                if token.token_type == TokenType.L_BRACKET and (
+                    bracket := _array_call_subscript(expression, tokens, i)
                 ):
+                    if isinstance(bracket.expressions[0], exp.Slice):
+                        return _CLICKHOUSE_SLICE
                     return _ARRAY_CALL_SUBSCRIPT
         return problem
     for i, token in enumerate(tokens[1:], 1):
@@ -1116,6 +1127,11 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     if isinstance(node, exp.Identifier) and node.this == "":
         return _EMPTY_NAME
     if clickhouse_text:
+        if isinstance(node, exp.Bracket):
+            if any(isinstance(e, exp.Slice) for e in node.expressions):
+                return _CLICKHOUSE_SLICE
+            if len(node.expressions) > 1:
+                return _CLICKHOUSE_INDEXES
         return None
     # NOT in a list of IN, or at either end of BETWEEN, unparenthesized; the author's
     # parentheses are a Paren, SQLGlot's are looked through. A NOT around a predicate is

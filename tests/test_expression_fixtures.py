@@ -25,7 +25,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Valid lines this translator refuses, with why.
-REFUSED = {}
+REFUSED = {
+    "SUM(x) OVER (ORDER BY x RANGE BETWEEN t.preceding PRECEDING AND t.following FOLLOWING)": (
+        "RANGE with an offset is refused: ClickHouse counts a NULL key as within any offset "
+        "(docs/decisions/window-frames.md)"
+    ),
+}
 
 # Invalid lines this translator accepts, with why. ClickHouse's INTERVAL arithmetic
 # reaches ClickHouse as written; the MCP server's instructions teach it for filters

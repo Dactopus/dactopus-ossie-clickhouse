@@ -18,6 +18,7 @@ from functools import partial
 from urllib.parse import SplitResult, unquote, urlsplit
 
 import clickhouse_connect
+from clickhouse_connect.datatypes.registry import get_from_name
 from clickhouse_connect.driver.exceptions import ClickHouseError, OperationalError
 from sqlglot import exp
 
@@ -557,9 +558,14 @@ class Executor:
         if not columns:
             # No row: the Native response is empty, with no header, and the client reports
             # no columns (GitHub issue 121). The server describes what the query would
-            # return, SETTINGS included, so the answer has its columns and types.
-            described = self.client.query(f"DESCRIBE TABLE ({read})").result_rows
-            columns, types = [row[0] for row in described], [row[1] for row in described]
+            # return, SETTINGS included, so the answer has its columns and types. It
+            # prints a named Tuple over several lines unless told not to, and without
+            # backticks either way: the client's reading of each type gives the name
+            # that the header of an answer with rows would give it.
+            describe = f"DESCRIBE TABLE ({read}) SETTINGS print_pretty_type_names = 0"
+            described = self.client.query(describe).result_rows
+            columns = [row[0] for row in described]
+            types = [get_from_name(row[1]).name for row in described]
         return Result(columns, rows, sql, types, truncated)
 
 

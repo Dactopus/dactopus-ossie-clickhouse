@@ -147,6 +147,34 @@ def test_an_answer_with_no_rows_has_the_columns_and_types_of_one_with_rows(ex, d
         assert empty.types[0] == "Nullable(String)"
 
 
+def test_an_answer_with_no_rows_types_a_named_tuple_as_one_with_rows(ex, tmp_path):
+    """DESCRIBE TABLE prints a named Tuple over several lines and without backticks,
+    where the Native header of an answer with rows has one line with them."""
+    ex.client.command("DROP TABLE IF EXISTS ossie_test.named")
+    ex.client.command(
+        "CREATE TABLE ossie_test.named (id UInt32, t Tuple(a Int32, `b c` String), "
+        "ts Array(Tuple(a Int32, `b c` String))) ENGINE = MergeTree ORDER BY id"
+    )
+    ex.client.command("INSERT INTO ossie_test.named VALUES (1, (1, 'x'), [(2, 'y')])")
+    fields = [{"name": n, "expression": {"sql": n}} for n in ("id", "t", "ts")]
+    dataset = {
+        "name": "named",
+        "source": "ossie_test.named",
+        "primary_key": ["id"],
+        "fields": fields,
+        "metrics": [{"name": "total", "expression": {"sql": "SUM(id)"}}],
+    }
+    path = tmp_path / "named.yaml"
+    path.write_text(json.dumps({"version": "0.3.0.dev0", "name": "named", "datasets": [dataset]}))
+    named = Executor(ex.client, load_model(path))
+    dimensions = ("named.t", "named.ts")
+    full = named.execute(Query(("named.total",), dimensions))
+    empty = named.execute(Query(("named.total",), dimensions, ("named.id > 1",)))
+    assert full.rows and empty.rows == []
+    assert full.types[:2] == ["Tuple(`a` Int32, `b c` String)", f"Array({full.types[0]})"]
+    assert (empty.columns, empty.types) == (full.columns, full.types)
+
+
 def test_an_answer_with_rows_asks_the_server_once(ex, monkeypatch):
     asked = []
     query = ex.client.query
@@ -161,7 +189,8 @@ def test_an_answer_with_rows_asks_the_server_once(ex, monkeypatch):
     ex.execute(
         Query(metrics=("revenue",), dimensions=("country.name",), filters=("orders.amount < 0",))
     )
-    assert len(asked) == 3 and asked[2] == f"DESCRIBE TABLE ({asked[1]})"
+    assert len(asked) == 3
+    assert asked[2] == f"DESCRIBE TABLE ({asked[1]}) SETTINGS print_pretty_type_names = 0"
 
 
 def test_view_target_unknown_before_clickhouse_26_6():

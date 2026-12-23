@@ -552,8 +552,15 @@ class Executor:
         truncated = q.limit is not None and len(rows) > q.limit
         if truncated:
             rows = rows[: q.limit]
+        columns = list(res.column_names)
         types = [t.name for t in res.column_types]
-        return Result(list(res.column_names), rows, sql, types, truncated)
+        if not columns:
+            # No row: the Native response is empty, with no header, and the client reports
+            # no columns (GitHub issue 121). The server describes what the query would
+            # return, SETTINGS included, so the answer has its columns and types.
+            described = self.client.query(f"DESCRIBE TABLE ({read})").result_rows
+            columns, types = [row[0] for row in described], [row[1] for row in described]
+        return Result(columns, rows, sql, types, truncated)
 
 
 def _unquote(s: str) -> str:

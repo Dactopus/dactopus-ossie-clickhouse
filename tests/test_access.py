@@ -17,7 +17,7 @@ from tests.test_executor import FIXTURE, SETUP
 from tests.tpcds_model import TWO_PART
 
 USERS = """
-DROP USER IF EXISTS ossie_analyst, ossie_clerk, ossie_local;
+DROP USER IF EXISTS ossie_analyst, ossie_clerk, ossie_local, ossie_reader;
 DROP ROLE IF EXISTS ossie_sales;
 DROP ROW POLICY IF EXISTS de_only ON ossie_test.orders;
 CREATE ROLE ossie_sales;
@@ -31,6 +31,8 @@ GRANT SELECT(order_id, amount) ON ossie_test.orders TO ossie_clerk;
 GRANT SELECT ON ossie_test.country TO ossie_clerk;
 CREATE USER ossie_local IDENTIFIED WITH no_password DEFAULT DATABASE ossie_test;
 GRANT SELECT ON ossie_test.* TO ossie_local;
+CREATE USER ossie_reader IDENTIFIED WITH no_password SETTINGS readonly = 2;
+GRANT SELECT ON ossie_test.* TO ossie_reader;
 """
 POLICY = Path(__file__).parent / "fixtures" / "policy.yaml"
 
@@ -186,7 +188,7 @@ def admin(clickhouse):
     yield clickhouse
     clickhouse.command("DROP ROW POLICY IF EXISTS de_only ON ossie_test.orders")
     clickhouse.command("DROP DATABASE ossie_test")
-    clickhouse.command("DROP USER IF EXISTS ossie_analyst, ossie_clerk, ossie_local")
+    clickhouse.command("DROP USER IF EXISTS ossie_analyst, ossie_clerk, ossie_local, ossie_reader")
     clickhouse.command("DROP ROLE IF EXISTS ossie_sales")
 
 
@@ -279,3 +281,29 @@ def test_a_metric_over_a_source_column_the_user_cannot_read_is_hidden(admin, tmp
         clerk.execute(Query(metrics=("orders.latest_version",)))
     assert "source.ver" not in str(e.value) and "MAX(" not in str(e.value)
     assert "source.ver" not in clerk.model.model_dump_json()
+
+
+def empty_and_full(ex):
+    full = ex.execute(Query(metrics=("revenue",), dimensions=("orders.order_id",)))
+    empty = ex.execute(
+        Query(metrics=("revenue",), dimensions=("orders.order_id",), filters=("orders.amount < 0",))
+    )
+    return full, empty
+
+
+def test_an_empty_answer_has_its_columns_for_a_user_with_column_grants_only(admin):
+    # DESCRIBE TABLE of the query reads no column the query does not: the clerk may read
+    # order_id and amount, nothing else of orders.
+    ex = Executor(as_user(admin, "ossie_clerk"), load_model(FIXTURE))
+    full, empty = empty_and_full(ex)
+    assert full.rows and empty.rows == []
+    assert empty.columns and (empty.columns, empty.types) == (full.columns, full.types)
+
+
+def test_an_empty_answer_has_its_columns_for_a_readonly_user(admin):
+    # readonly = 2 lets a query carry its SETTINGS, as the executor's do; readonly = 1
+    # refuses them, so no query of the executor runs there, empty or not.
+    ex = Executor(as_user(admin, "ossie_reader"), load_model(FIXTURE))
+    full, empty = empty_and_full(ex)
+    assert full.rows and empty.rows == []
+    assert empty.columns and (empty.columns, empty.types) == (full.columns, full.types)

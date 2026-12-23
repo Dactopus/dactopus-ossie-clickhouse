@@ -204,8 +204,8 @@ def test_sqlglot_parses_vendor_syntax_ossie_sql_lacks(text, node, same_as):
 # SQLGlot 30.41 sends the index of a container it cannot type as written: 30.40 sent an index
 # it typed as an integer (1, -1, 1 + 1) plus 1, as the index of ClickHouse's arrays counts from
 # 1 and the generator's offset made up for a source that counts from 0 (tobymao/sqlglot#9531).
-# _subscript_problem advises arrayElement(x, i + 1) for Ossie SQL's integer index by its own
-# arithmetic.
+# _subscript_problem advises arrayElement(x, i + 1) for Ossie SQL's integer index by the type
+# SQLGlot gives it, and does the addition itself.
 SUBSCRIPT_SENT = [
     ("x[1]", "x[1]"),
     ("x[-1]", "x[-1]"),

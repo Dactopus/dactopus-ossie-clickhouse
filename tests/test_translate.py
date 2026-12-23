@@ -1234,8 +1234,8 @@ def test_the_clickhouse_text_offered_for_count_distinct_star_runs_as_written(cli
 
 
 # A subscript is classified by its tree, not by the token before `[`: `date`, `values` and
-# `CASE ... END` are keywords, and a subscript after them is still one. An integer constant
-# index counted from 0 in Ossie SQL (SQLGlot sent x[i + 1]); any other index was sent as
+# `CASE ... END` are keywords, and a subscript after them is still one. An integer index, a
+# constant or not, counted from 0 in Ossie SQL (SQLGlot sent x[i + 1]); any other was sent as
 # written, where arrayElement(x, i) reads it alike. text: (advice, offers a CLICKHOUSE text).
 # A CLICKHOUSE text with an integer index is no advice: it counts from 1 as written, and is
 # accepted (test_clickhouse_dialect.py), so the message does not offer it for the integer.
@@ -1257,6 +1257,19 @@ SUBSCRIPT_WAYS = {
     "tags[-1]": ("arrayElement(tags, 0)", False),
     "tags[1 + 1]": ("arrayElement(tags, 3)", False),
     "tags[CAST(1 AS INT)]": ("arrayElement(tags, 2)", False),
+    # An integer by its type, though no constant: the index as written, plus 1.
+    "tags[LENGTH(s)]": ("arrayElement(tags, LENGTH(s) + 1)", False),
+    "tags[LENGTH(s) - 1]": ("arrayElement(tags, LENGTH(s) - 1 + 1)", False),
+    "tags[CAST(n AS INT)]": ("arrayElement(tags, CAST(n AS INT) + 1)", False),
+    "tags[YEAR(d)]": ("arrayElement(tags, YEAR(d) + 1)", False),
+    "tags[7 % 2]": ("arrayElement(tags, 7 % 2 + 1)", False),
+    "tags[CASE WHEN a THEN 1 ELSE 2 END]": (
+        "arrayElement(tags, CASE WHEN a THEN 1 ELSE 2 END + 1)",
+        False,
+    ),
+    "tags[POSITION('b' IN s)]": ("arrayElement(tags, POSITION('b' IN s) + 1)", False),
+    "tags[DATEDIFF(day, d, d)]": ("arrayElement(tags, DATEDIFF(day, d, d) + 1)", False),
+    "tags[n::INT]": ("arrayElement(tags, CAST(n AS INT) + 1)", False),
 }
 
 
@@ -1336,7 +1349,7 @@ def test_a_number_index_says_it_counts_from_0_here():
 
 # What each form returned before 0.20.0 refused it, which counted an integer index from 0
 # (SQLGlot 30.40 sent x[i + 1]), written out, and what the advice returns, on one row of
-# tags = [10, 20, 30], n = 1, m = {'color': 'red'}.
+# tags = [10, 20, 30], n = 1, m = {'color': 'red'}, s = 'ab', a = true, d = 2026-01-01.
 OLD_AND_ADVISED = [
     ("tags[1]", "arrayElement(tags, 2)", 20),
     ("tags[0]", "arrayElement(tags, 1)", 10),
@@ -1345,8 +1358,23 @@ OLD_AND_ADVISED = [
     ("tags[n + 1]", "arrayElement(tags, n + 1)", 20),
     ("m['color']", "arrayElement(m, 'color')", "red"),
     ("tags[-1]", "arrayElement(tags, 0)", 0),  # the element before the first: the default
+    ("tags[LENGTH(s)]", "arrayElement(tags, LENGTH(s) + 1)", 30),
+    ("tags[LENGTH(s) - 1]", "arrayElement(tags, LENGTH(s) - 1 + 1)", 20),
+    ("tags[CAST(n AS INT)]", "arrayElement(tags, CAST(n AS INT) + 1)", 20),
+    ("tags[YEAR(d)]", "arrayElement(tags, YEAR(d) + 1)", 0),  # past the end: the default
+    ("tags[7 % 2]", "arrayElement(tags, 7 % 2 + 1)", 20),
+    (
+        "tags[CASE WHEN a THEN 1 ELSE 2 END]",
+        "arrayElement(tags, CASE WHEN a THEN 1 ELSE 2 END + 1)",
+        20,
+    ),
+    ("tags[POSITION('b' IN s)]", "arrayElement(tags, POSITION('b' IN s) + 1)", 30),
+    ("tags[DATEDIFF(day, d, d)]", "arrayElement(tags, DATEDIFF(day, d, d) + 1)", 10),
 ]
-ONE_ROW = "FROM (SELECT [10, 20, 30] AS tags, 1 AS n, map('color', 'red') AS m)"
+ONE_ROW = (
+    "FROM (SELECT [10, 20, 30] AS tags, 1 AS n, map('color', 'red') AS m, 'ab' AS s, "
+    "true AS a, toDate('2026-01-01') AS d)"
+)
 
 
 @pytest.mark.parametrize(("old", "advised", "element"), OLD_AND_ADVISED)

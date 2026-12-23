@@ -43,7 +43,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Case script -> the question its query asks.
-CASES = {
+CASES: dict[str, Query | list[Query]] = {
     "a01_grand_total": Query(("emp.sum_sal", "emp.emp_count")),
     "a02_measure_per_group": Query(
         ("emp.sum_sal", "emp.emp_count"), ("emp.deptno",), order_by=("emp.deptno",)
@@ -114,6 +114,21 @@ CASES = {
             "emp.sum_sal FILTER (WHERE emp.job = 'CLERK') / dept.dept_count AS sal_per_dept",
         )
     ),
+    # Two queries, each asked in turn: the metrics of emp by department, then with a filter
+    # that leaves a department without a commission (MIN and MAX of NULLs are NULL).
+    "min_max": [
+        Query(
+            ("emp.min_sal", "emp.max_sal", "emp.min_hiredate", "emp.max_hiredate"),
+            ("emp.deptno",),
+            order_by=("emp.deptno",),
+        ),
+        Query(
+            ("emp.emp_count", "emp.min_comm", "emp.max_comm"),
+            ("emp.deptno",),
+            ("emp.sal > 1500",),
+            ("emp.deptno",),
+        ),
+    ],
     "b15_left_join_changes_ratio": Query(
         (
             "dept.dept_count",
@@ -168,6 +183,28 @@ NOT_ASKED = {
     # or dept. test_expression_case answers them by value, the query translated as a whole.
     "greatest_least_null": "rows of a dataset, not metrics",
     "numeric_semantics": "rows of a dataset, not metrics",
+    # Each of these is answered the same way, by test_expression_case (the 12 added with
+    # apache/ossie 438b953). Each query selects expressions over the rows of a dataset, or
+    # aggregates the model has no metric for.
+    "commission_percentiles": "aggregates of rows, MEDIAN and PERCENTILE_*, that no metric names",
+    "date_time_construction": "rows of a dataset, and constants",
+    "decimal_division": "rows of a dataset, not metrics",
+    "distinct_join": (
+        "aggregates over a join in FROM, COUNT(DISTINCT) and SUM(DISTINCT) of columns, "
+        "that no metric names"
+    ),
+    "integer_true_division": "rows of a dataset, not metrics",
+    "is_distinct_from": "rows of a dataset, not metrics",
+    "lag_lead": "window functions over the rows of a dataset, not metrics",
+    "ranking": "window functions over the rows of a dataset, not metrics",
+    "sample_population": "aggregates of rows, VARIANCE and STDDEV, that no metric names",
+    "starts_with_ends_with": "rows of a dataset, not metrics",
+    "trim_spaces": "rows of a dataset, not metrics",
+    "try_cast": "rows of a dataset, not metrics",
+    "a16_filtered_window_total": (
+        "a window over a measure, SUM(AGG(m)) OVER (), and a measure in a correlated "
+        "scalar subquery"
+    ),
     # The error of a query that names the model in FROM: a question names no
     # relation. test_a_model_is_not_a_relation checks that none is asked.
     "e01_semantic_model_not_a_relation": "the semantic model named as a relation in FROM",
@@ -222,6 +259,11 @@ def scott_duck():
     import duckdb
 
     con = duckdb.connect()
+    # The ost runner's session (ost/src/ossie_ost/runner.py): NULL is the largest value in
+    # an ORDER BY that says nothing of NULLS (the spec's "Window ORDER BY NULL Placement"),
+    # where DuckDB puts it last both ways, and the zone is UTC.
+    con.execute("set TimeZone = 'UTC'")
+    con.execute("set default_null_order = 'nulls_last_on_asc_first_on_desc'")
     con.execute((suite() / "scott" / "scott.sql").read_text())
     yield con
     con.close()
@@ -323,15 +365,18 @@ def test_refused_case(ex, case):
 
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_case(ex, scott_duck, case):
-    query_sql = call(case)["query"]
-    columns, rows = expected(scott_duck, case)
-    result = ex.execute(CASES[case])
-    # The case aliases each AGG(m) as m; this executor names a column dataset.metric.
-    names = [c.lower().rpartition(".")[2] for c in result.columns]
-    assert names == [c.lower() for c in columns]
-    # The query's own ORDER BY, not one in a window or a subquery.
-    ordered = sqlglot.parse_one(query_sql).args.get("order") is not None
-    assert rows_match(result.rows, rows, ordered), (result.rows, rows, result.sql)
+    questions = CASES[case] if isinstance(CASES[case], list) else [CASES[case]]
+    calls = all_calls(case)
+    assert len(calls) == len(questions), f"{case}.ost has {len(calls)} queries"
+    for question, match in zip(questions, calls, strict=True):
+        columns, rows = expected(scott_duck, case, match["expansion"])
+        result = ex.execute(question)
+        # The case aliases each AGG(m) as m; this executor names a column dataset.metric.
+        names = [c.lower().rpartition(".")[2] for c in result.columns]
+        assert names == [c.lower() for c in columns]
+        # The query's own ORDER BY, not one in a window or a subquery.
+        ordered = sqlglot.parse_one(match["query"]).args.get("order") is not None
+        assert rows_match(result.rows, rows, ordered), (result.rows, rows, result.sql)
 
 
 def test_aggregates_over_no_rows(ex):
@@ -377,7 +422,22 @@ def test_dayofweek_is_iso(ex, scott_duck, day):
 # select list or the WHERE condition (FROM, ORDER BY, which here name columns only), and
 # the planner's own handling of a model's field or metric (the expression is not inlined
 # in a question).
-EXPRESSION_CASES = ("greatest_least_null", "numeric_semantics")
+EXPRESSION_CASES = (
+    "greatest_least_null",
+    "numeric_semantics",
+    "commission_percentiles",
+    "date_time_construction",
+    "decimal_division",
+    "distinct_join",
+    "integer_true_division",
+    "is_distinct_from",
+    "lag_lead",
+    "ranking",
+    "sample_population",
+    "starts_with_ends_with",
+    "trim_spaces",
+    "try_cast",
+)
 
 
 def expression_texts(query: str) -> tuple[list[str], str | None]:
@@ -403,7 +463,13 @@ def expression_texts(query: str) -> tuple[list[str], str | None]:
     def first(*types):
         return next((i for i in top if tokens[i].token_type in types), None)
 
-    select, from_ = first(TokenType.SELECT), first(TokenType.FROM)
+    # The FROM of IS [NOT] DISTINCT FROM is no clause.
+    after_distinct = {i + 1 for i in top if tokens[i].token_type == TokenType.DISTINCT}
+    select = first(TokenType.SELECT)
+    from_ = next(
+        (i for i in top if tokens[i].token_type == TokenType.FROM and i not in after_distinct),
+        None,
+    )
     assert select == 0 and from_, query
     items, begin = [], select + 1
     for i in [
@@ -466,6 +532,20 @@ def on_clickhouse(query: str) -> str:
     return tree.sql("clickhouse")
 
 
+# Queries of the cases above that the server refuses, by (case, index of the query in the
+# script): each is a refusal of the server, not a wrong value, and the test expects it, so
+# the day the translator or the server changes it fails.
+# - LAG(comm, 2, -1.00): a decimal literal is Float64 in ClickHouse, which has no supertype
+#   with the Decimal column. The default would have to be cast to the type of the column
+#   (accurateCast(-1.00, toTypeName(...))); not done, as that is a choice of how a default
+#   of another type reads (0.125 into Decimal(7, 2) is 0.12).
+# - TIME: ClickHouse has the type, and no extraction function reads it (toHour, formatDateTime).
+SERVER_REFUSES = {
+    ("date_time_construction", 3): "Illegal type Time of argument of function toHour",
+    ("lag_lead", 0): "There is no supertype for the argument type 'Nullable(Decimal(7, 2))'",
+}
+
+
 @pytest.mark.parametrize("case", EXPRESSION_CASES)
 def test_expression_case(ex, scott_duck, case):
     """greatest_least_null: GREATEST and LEAST are NULL if any argument is NULL, whatever
@@ -473,9 +553,13 @@ def test_expression_case(ex, scott_duck, case):
     from zero and / is true division, whatever ClickHouse's round and the integer / do."""
     calls = all_calls(case)
     assert calls, f"{case}.ost has no query"
-    for match in calls:
+    for index, match in enumerate(calls):
         columns, rows = expected(scott_duck, case, match["expansion"])
         sql = on_clickhouse(match["query"])
+        if (case, index) in SERVER_REFUSES:
+            with pytest.raises(Exception, match=re.escape(SERVER_REFUSES[case, index])):
+                ex.client.query(sql)
+            continue
         result = ex.client.query(sql)
         assert [c.lower() for c in result.column_names] == [c.lower() for c in columns], sql
         ordered = sqlglot.parse_one(match["query"]).args.get("order") is not None

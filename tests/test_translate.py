@@ -1590,6 +1590,27 @@ def test_a_negated_predicate_as_an_operand_is_a_chain(text):
         parse(text)
 
 
+# A NOT the author wrote is told of the NOT, also around a predicate: the advice for a
+# chain, (a = b) = c, would leave the NOT in its place and be refused again.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x IN (NOT a = b)",
+        "x IN (NOT a IS NULL)",
+        "x IN (NOT a LIKE 'b')",
+        "x IN (b, NOT a IN (1))",
+        "x NOT IN (NOT a BETWEEN 1 AND 2)",
+        "x BETWEEN NOT a = 1 AND b",
+        "x BETWEEN a AND NOT b = 1",
+    ],
+)
+def test_a_written_not_around_a_predicate_is_told_of_the_not(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        with pytest.raises(ValueError, match="NOT is not an operand"):
+            parse(text, **kwargs)
+    assert clickhouse_problem(text) is None
+
+
 # NOT RLIKE, NOT REGEXP and NOT SIMILAR TO are a NOT of SQLGlot's around the predicate, as
 # NOT IN is: the author wrote no NOT in the place of an operand, and each is accepted as
 # its positive form is.

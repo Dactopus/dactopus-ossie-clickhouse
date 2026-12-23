@@ -52,6 +52,7 @@ from dactopus_ossie_clickhouse.translate import (
     FIELD_AGGREGATE_RULE,
     agg_call,
     agg_refusal,
+    message_sql,
     outside_spec,
     parse,
     pick_expression,
@@ -2318,7 +2319,7 @@ class Planner:
             side = self.dataset(subtrees[i].first.end).name
             where = "one condition" if condition else "the argument of"
             head = (
-                f"{label} reads {side} and another dataset in {where} {shown.sql()}, and "
+                f"{label} reads {side} and another dataset in {where} {message_sql(shown)}, and "
                 f"ClickHouse does not enforce the key of {side}: with a key stored twice, a "
                 f"row of {root.name} would count once for each copy "
             )

@@ -1499,6 +1499,17 @@ def test_no_clickhouse_text_is_offered_for_an_expression_with_an_integer_index(t
         assert CLICKHOUSE_TEXT not in str(e.value)
 
 
+# parse() marks a CLICKHOUSE text's subscripts as counted from 1, and SQLGlot's default
+# dialect, which messages are written in, would then print tags[1] as tags[0].
+@pytest.mark.parametrize(
+    "text",
+    ["TO_CHAR(d, tags[1])", "AGG(t.m) FILTER (WHERE 1) OVER (PARTITION BY tags[1])"],
+)
+def test_a_message_shows_a_clickhouse_subscript_as_written(text):
+    problem = clickhouse_problem(text)
+    assert "tags[1]" in problem and "tags[0]" not in problem, problem
+
+
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
 def test_ossie_sql_refuses_vendor_syntax(text):
     with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):

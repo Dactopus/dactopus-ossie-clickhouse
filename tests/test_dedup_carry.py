@@ -18,7 +18,7 @@ import yaml
 from dactopus_ossie_clickhouse import load_model
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.planner import PlanError, Planner, Query, unanswerable_metrics
-from tests.test_dedup import DATA, DUCK, MODEL, ORDERS_JOIN, layer2, metric
+from tests.test_dedup import DATA, DUCK, MODEL, ORDERS_JOIN, f, layer2, metric
 
 UNIQUE = {  # the keys of C1, C3 and the channel stored once
     "customers": (
@@ -306,6 +306,21 @@ def test_an_expression_that_could_count_a_copy_twice_is_refused(blended, q, says
     message = str(e.value)
     assert says in message and advice in message
     assert "ClickHouse does not enforce the key of customers" in message
+
+
+def test_a_refusal_shows_a_clickhouse_subscript_as_written(tmp_path):
+    model = copy.deepcopy(MODEL)
+    for ds in model["datasets"]:
+        if ds["name"] in ("orders", "customers"):
+            ds["fields"].append(f("tags"))
+    text = "sum(orders.amount) FILTER (WHERE orders.tags[1] = customers.tags[1])"
+    expression = {"nonportable_dialects": [{"dialect": "CLICKHOUSE", "expression": text}]}
+    model["metrics"].append({"name": "tagged", "expression": expression})
+    path = tmp_path / "m.yaml"
+    path.write_text(yaml.safe_dump(model, sort_keys=False))
+    with pytest.raises(PlanError) as e:
+        Planner(load_model(path)).plan(Query(("tagged",)))
+    assert "in one condition orders.tags[1] = customers.tags[1]" in str(e.value)
 
 
 def test_the_refused_metrics_are_reported_and_hidden(world, blended):

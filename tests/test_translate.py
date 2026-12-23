@@ -932,6 +932,9 @@ ARRAY_SUBSCRIPTS = {
     "[[1, 2], [3, 4]][2][1]": 3,
     "CAST([5, 6] AS Array(Int32))[1]": 5,
     "CAST(['a', 'b'] AS Array(String))[1]": "a",
+    # The type of a `::` cast is not a call of array.
+    "[5, 6]::Array(Int32)[1]": 5,
+    "[[1], [2]]::Array(Array(Int32))[2][1]": 2,
 }
 
 

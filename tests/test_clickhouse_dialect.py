@@ -246,6 +246,25 @@ def test_a_refusal_names_only_a_construct_read_otherwise(text):
     assert "would send" in problem and "toDayOfYear(created_at)" in problem
 
 
+# A subscript is read as written, so it is never the reason a text is refused: the reason
+# named is the construct beside it that ClickHouse reads otherwise.
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("tags[1] = 'x' AND length(status) > 3", "`length` counts characters"),
+        ("tags[length(tags)]", "`length` counts characters"),
+        ("round(amounts[1]) > 0", "`round`"),
+        ("tags[1] = 'x' AND position(status, 'a') > 0", "`position(haystack, needle)`"),
+        ("amounts[1] % 2", "`%` keeps Decimal scales apart"),
+        ("sum(amounts[1]) OVER (ORDER BY id ROWS 1 PRECEDING)", "would send"),
+    ],
+)
+def test_a_refusal_does_not_blame_a_subscript(text, reason):
+    problem = clickhouse_problem(text)
+    assert problem is not None and reason in problem, problem
+    assert "array index" not in problem and "arrayElement" not in problem
+
+
 def test_a_backtick_in_a_string_is_not_a_name_in_backticks():
     problem = clickhouse_problem("status = '`' AND amount // 2 = 1")
     assert "read as Ossie SQL: cannot parse" in problem

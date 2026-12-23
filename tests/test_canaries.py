@@ -220,8 +220,7 @@ SUBSCRIPT_SENT = [
 def test_sqlglot_sends_a_subscript_as_written(text, sent):
     assert sqlglot.transpile(text, write="clickhouse") == [sent], (
         f"SQLGlot {sqlglot.__version__} sends {text!r} otherwise: check _subscript_problem and "
-        "the Bracket reading of _CLICKHOUSE_READINGS in translate.py, and the subscript items "
-        "of UPGRADING.md"
+        "the offset=1 of parse() in translate.py, and the subscript items of UPGRADING.md"
     )
 
 

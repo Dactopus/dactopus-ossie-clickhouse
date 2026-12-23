@@ -881,13 +881,6 @@ _NAMED_WINDOW = (
     "write the window inside OVER, as in OVER (PARTITION BY y ORDER BY x)"
 )
 _EMPTY_NAME = 'an empty name ("") is not a name; write the name between the quotes, as in "x y"'
-_FRAME_KEYWORDS = {"ROWS", "RANGE", "GROUPS"}
-# A token that ends a value: a frame's keyword follows one in a window (`ORDER BY x ROWS`),
-# where a column of that name follows BY, a comma or an operator (`ORDER BY rows`).
-_VALUE_END = {
-    TokenType.VAR, TokenType.IDENTIFIER, TokenType.NUMBER, TokenType.STRING,
-    TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.ASC, TokenType.DESC,
-}  # fmt: skip
 # An operator whose operand NOT cannot be. IS is not one (`x IS NOT NULL`); FROM is, only
 # in IS DISTINCT FROM.
 _OPERATORS = {
@@ -925,34 +918,42 @@ def _frame_incomplete(frame: list[Token]) -> bool:
     return True
 
 
-def _frame_token_problem(tokens: list[Token]) -> str | None:
+def _frame_token_problem(expression: str, tokens: list[Token]) -> str | None:
+    """The first window of ``expression`` whose frame lacks a bound, or None. Each OVER ( ... )
+    is read apart, the nested ones too. SQLGlot says whether the window has a frame and of
+    which kind (a column named rows or a keyword before the frame's own are no frame); the
+    tokens after the last such keyword of the window say whether both bounds are there."""
     for i, token in enumerate(tokens[:-1]):
         if token.text.upper() != "OVER" or tokens[i + 1].token_type != TokenType.L_PAREN:
             continue
-        depth = 0
+        depth, close = 0, None
         for j in range(i + 1, len(tokens)):
             depth += (tokens[j].token_type == TokenType.L_PAREN) - (
                 tokens[j].token_type == TokenType.R_PAREN
             )
             if depth == 0:
+                close = j
                 break
-            if (
-                depth == 1
-                and tokens[j].text.upper() in _FRAME_KEYWORDS
-                and (j == i + 2 or tokens[j - 1].token_type in _VALUE_END
-                     or tokens[j - 1].text.upper() in ("FIRST", "LAST"))
-            ):  # fmt: skip
-                # The frame ends where the window does.
-                end = j + 1
-                inner = 1
-                while end < len(tokens):
-                    inner += (tokens[end].token_type == TokenType.L_PAREN) - (
-                        tokens[end].token_type == TokenType.R_PAREN
-                    )
-                    if inner == 0:
-                        break
-                    end += 1
-                return _FRAME_BOUND if _frame_incomplete(tokens[j + 1 : end]) else None
+        if close is None or close == i + 2:
+            continue
+        content = expression[tokens[i + 2].start : tokens[close - 1].end + 1]
+        try:
+            window = sqlglot.parse_one(f"SUM(1) OVER ({content})", read=OssieSQL)
+        except sqlglot.errors.SqlglotError:
+            continue
+        spec = window.args.get("spec") if isinstance(window, exp.Window) else None
+        if spec is None:
+            continue
+        kind = (spec.args.get("kind") or "").upper()
+        inner, last = 0, None
+        for k in range(i + 2, close):
+            inner += (tokens[k].token_type == TokenType.L_PAREN) - (
+                tokens[k].token_type == TokenType.R_PAREN
+            )
+            if inner == 0 and tokens[k].text.upper() == kind:
+                last = k
+        if last is not None and _frame_incomplete(tokens[last + 1 : close]):
+            return _FRAME_BOUND
     return None
 
 
@@ -973,7 +974,7 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
             )
         ):  # fmt: skip
             return _EMPTY_ELEMENT
-    if (problem := _frame_token_problem(tokens)) or clickhouse_text:
+    if (problem := _frame_token_problem(expression, tokens)) or clickhouse_text:
         return problem
     for i, token in enumerate(tokens[1:], 1):
         before = tokens[i - 1]

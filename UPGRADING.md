@@ -31,7 +31,8 @@ upgrade.
   - A list with an element left out: `x IN (,1, 9)`, `COALESCE(x,,,9)`,
     `CAST(x AS DECIMAL(,2))`, `PARTITION BY ,y`, or with a comma and nothing
     after it: `COALESCE(x, )`, `x IN (1,)`, `PARTITION BY y, ORDER BY x`.
-    Remove the extra comma.
+    Remove the extra comma. In a `CLICKHOUSE` text `(1,)` is a tuple of one
+    element: write it `tuple(1)`, as `(1)` is the number.
   - A window frame with a bound missing: `ROWS`, `ROWS BETWEEN 1
     PRECEDING`, `ROWS 1 PRECEDING AND`. It used to end at the current row.
     Write both bounds, `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`, or the

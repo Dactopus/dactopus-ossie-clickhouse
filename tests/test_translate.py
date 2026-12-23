@@ -1510,6 +1510,13 @@ def test_a_message_shows_a_clickhouse_subscript_as_written(text):
     assert "tags[1]" in problem and "tags[0]" not in problem, problem
 
 
+# A name after a dot is a name, also where the word is an operator's.
+@pytest.mark.parametrize("text", ["t.like NOT IN (1)", "t.between NOT IN (1)"])
+def test_a_column_named_as_an_operator_takes_not_in(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        assert isinstance(parse(text, **kwargs), exp.Not)
+
+
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
 def test_ossie_sql_refuses_vendor_syntax(text):
     with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):

@@ -375,6 +375,16 @@ _ROWS_ENDS = {"CURRENT ROW", "N FOLLOWING", "UNBOUNDED FOLLOWING"}
 
 
 def _frame_problem(spec: exp.WindowSpec) -> str | None:
+    # SQLGlot reads EXCLUDE and drops it from the SQL it writes, so the frame would run
+    # whole: ROWS 2 PRECEDING EXCLUDE CURRENT ROW would still sum the current row.
+    # ClickHouse has no EXCLUDE (apache/ossie compliance/expressions).
+    if spec.args.get("exclude"):
+        return (
+            "window frame EXCLUDE is not supported, as ClickHouse has none; write the "
+            "frame without it and, to leave the current row out of a SUM, subtract the "
+            "row's own value: SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND "
+            "CURRENT ROW) - x"
+        )
     kind = (spec.args.get("kind") or "").upper()
     start = _bound(spec.args.get("start"), spec.args.get("start_side"))
     end = _bound(spec.args.get("end"), spec.args.get("end_side"))

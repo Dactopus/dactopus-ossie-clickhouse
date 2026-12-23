@@ -16,8 +16,8 @@ upgrade.
 
 - Rewrite what Ossie SQL now refuses, in a field, a metric or a question,
   and in an `ANSI_SQL` text, which this executor reads as Ossie SQL.
-  Each was read without a word and sent with a meaning the author did not
-  write; a `CLICKHOUSE` text is refused for the same forms but `NOT`:
+  Each was accepted before; a `CLICKHOUSE` text is now refused for the
+  same forms but `NOT`:
   - A window frame's `EXCLUDE`, in any form (`EXCLUDE CURRENT ROW`,
     `EXCLUDE NO OTHERS`, `EXCLUDE TIES`, `EXCLUDE GROUP`). It used to be
     ignored, so `SUM(x) OVER (ORDER BY k ROWS 2 PRECEDING EXCLUDE CURRENT
@@ -31,18 +31,30 @@ upgrade.
   - A list with an element left out: `x IN (,1, 9)`, `COALESCE(x,,,9)`,
     `CAST(x AS DECIMAL(,2))`, `PARTITION BY ,y`, or with a comma and nothing
     after it: `COALESCE(x, )`, `x IN (1,)`, `PARTITION BY y, ORDER BY x`.
-    Remove the extra comma. In a `CLICKHOUSE` text `(1,)` is a tuple of one
-    element: write it `tuple(1)`, as `(1)` is the number.
+    It was sent without the comma and the element, so a metric answered
+    with what its author did not write: check its numbers. Remove the extra
+    comma. In a `CLICKHOUSE` text `(1,)` is a tuple of one element: write it
+    `tuple(1)`, as `(1)` is the number.
   - A window frame with a bound missing: `ROWS`, `ROWS BETWEEN 1
-    PRECEDING`, `ROWS 1 PRECEDING AND`. It used to end at the current row.
-    Write both bounds, `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`, or the
-    shorthand `ROWS 1 PRECEDING`.
+    PRECEDING`, `ROWS 1 PRECEDING AND`. The last two were sent as frames
+    that end at the current row; a bare `ROWS` was sent and the server
+    refused it. Write both bounds,
+    `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`, or the shorthand
+    `ROWS 1 PRECEDING`.
   - A named window, `OVER w` or `OVER (w ORDER BY x)`: no question has a
-    `WINDOW` clause to define it. Write the window inside `OVER (...)`.
+    `WINDOW` clause to define it, and the server refused it. Write the
+    window inside `OVER (...)`.
   - `NOT` as an operand, `x = NOT a`, `1 + NOT a`, `x IN (NOT a)`:
-    parenthesize it, `x = (NOT a)`. A `CLICKHOUSE` text keeps it, read as
-    ClickHouse reads it.
-  - The empty name `""`: write the name between the quotes.
+    parenthesize it, `x = (NOT a)`. `x = NOT a` was sent as `x = (NOT a)`,
+    as meant. A `CLICKHOUSE` text keeps it, read as ClickHouse reads it.
+  - The empty name `""`, which the server refused: write the name between
+    the quotes.
+- Rewrite a slice or two indexes in a `CLICKHOUSE` text, `tags[1:2]` or
+  `tags[1,2]`, which ClickHouse has no syntax for: the text was accepted
+  and the server refused every query that read it, and now the field or
+  metric is hidden with the reason. Write `arraySlice(x, offset, length)`,
+  whose offset counts from 1, for a slice, and `x[i][j]` for element `j` of
+  element `i`.
 - Expect the `CLICKHOUSE` text of a field or metric with an integer
   subscript, `tags[1]`, `tags[-1]`, `splitByChar(',', s)[1]`, `[1, 2][1]`,
   to be accepted and counted from 1 as written, as ClickHouse counts. It was

@@ -848,12 +848,22 @@ NOT_OPERAND = [
 ]
 
 
-@pytest.mark.parametrize("text", [*EMPTY_ELEMENT, *MISSING_BOUND, *NAMED_WINDOW, '""'])
+# text: what its refusal says, so that a form refused for another reason fails.
+READ_WITHOUT_A_WORD = {
+    **dict.fromkeys(EMPTY_ELEMENT, "a list has an element missing"),
+    **dict.fromkeys(MISSING_BOUND, "a window frame needs a bound at each end"),
+    **dict.fromkeys(NAMED_WINDOW, "a named window is not supported"),
+    '""': "an empty name",
+}
+
+
+@pytest.mark.parametrize("text", READ_WITHOUT_A_WORD)
 def test_a_form_sqlglot_reads_without_a_word_is_refused_in_both_kinds_of_text(text):
+    refusal = READ_WITHOUT_A_WORD[text]
     for kwargs in ({}, {"question": True}, {"field": True}):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=refusal):
             parse(text, **kwargs)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=refusal):
         parse(ClickHouseText(text))
 
 

@@ -1205,6 +1205,8 @@ def parse(
         tree = sqlglot.parse_one(expression, read=QuestionSQL if question else OssieSQL)
     except sqlglot.errors.SqlglotError as e:
         raise ValueError(f"cannot parse {expression!r}: {str(e).splitlines()[0]}") from e
+    except AttributeError as e:  # SQLGlot's own, on `{:}` (a canary in tests/test_canaries.py)
+        raise ValueError(f"cannot parse {expression!r}: invalid expression") from e
     in_question = question or named
     # A subquery is refused as one, before the vendor syntax it may hold (`SELECT *`).
     for node in tree.walk():

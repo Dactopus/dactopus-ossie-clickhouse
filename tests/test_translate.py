@@ -1538,6 +1538,17 @@ def test_a_negated_predicate_as_an_operand_is_a_chain(text):
         parse(text)
 
 
+# SQLGlot raises an AttributeError of its own on `{:}` (a canary in test_canaries.py).
+@pytest.mark.parametrize("text", ["{:}", "x[{:}]"])
+def test_a_text_sqlglot_fails_on_is_one_that_cannot_be_parsed(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        with pytest.raises(ValueError, match="cannot parse"):
+            parse(text, **kwargs)
+    with pytest.raises(ValueError, match="cannot parse"):
+        parse(ClickHouseText(text))
+    assert "cannot parse" in clickhouse_problem(text)
+
+
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
 def test_ossie_sql_refuses_vendor_syntax(text):
     with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):

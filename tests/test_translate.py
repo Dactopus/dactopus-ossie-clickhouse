@@ -857,6 +857,59 @@ def test_a_form_sqlglot_reads_without_a_word_is_refused_in_both_kinds_of_text(te
         parse(ClickHouseText(text))
 
 
+# In a CLICKHOUSE text (1,) is a tuple of one element, and (1) is the number, so the advice
+# to remove the comma would change the value. text: the element it holds.
+ONE_ELEMENT_TUPLE = {
+    "(1,)": "UInt8",
+    "((1,))": "UInt8",
+    "if(1, (1,), (2,))": "UInt8",
+    "array((1,))": "UInt8",
+    "toTypeName((1,))": None,
+    "((1, 2),)": "Tuple(UInt8, UInt8)",
+    "x IN ((1,), (2,))": None,
+    "x = 1 AND (1,) = (1,)": None,
+}
+
+
+@pytest.mark.parametrize("text", ONE_ELEMENT_TUPLE)
+def test_a_tuple_of_one_element_in_a_clickhouse_text_is_advised_as_tuple(text):
+    problem = clickhouse_problem(text)
+    assert problem is not None and "write tuple(x), as in tuple(1)" in problem, problem
+    assert "without the extra comma" not in problem
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x IN (1,)",
+        "x NOT IN (1,)",
+        "x IN ((1, 2),)",
+        "coalesce(x,)",
+        "f(a, b,)",
+        "if(x, 1, 2,)",
+        "(1, 2,)",
+        "CAST(x AS DECIMAL(10,))",
+        "SUM(x) OVER (PARTITION BY y, ORDER BY x)",
+        "coalesce(x,) = (1,)",
+    ],
+)
+def test_another_comma_with_nothing_after_it_keeps_its_advice(text):
+    problem = clickhouse_problem(text)
+    assert problem is not None and "tuple(" not in problem, problem
+
+
+def test_the_tuple_advised_is_the_one_clickhouse_reads(clickhouse):
+    assert clickhouse_problem("tuple(1)") is None
+    sql = to_clickhouse(parse(ClickHouseText("tuple(1)")))
+    asked = f"SELECT toTypeName({sql}), toTypeName((1,))"
+    assert clickhouse.query(asked).result_rows == [("Tuple(UInt8)", "Tuple(UInt8)")]
+
+
+def test_ossie_sql_is_told_to_remove_the_comma_of_a_one_element_list():
+    with pytest.raises(ValueError, match="without the extra comma"):
+        parse("(1,)")
+
+
 @pytest.mark.parametrize("text", NOT_OPERAND)
 def test_not_as_an_operand_is_refused_in_ossie_sql_and_read_in_a_clickhouse_text(text):
     for kwargs in ({}, {"question": True}, {"field": True}):

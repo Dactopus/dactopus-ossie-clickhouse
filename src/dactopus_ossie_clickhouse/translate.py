@@ -908,6 +908,11 @@ _EMPTY_ELEMENT = (
     "another comma, BY or DISTINCT, or has nothing after it); write the list without "
     "the extra comma, as in COALESCE(x, 9)"
 )
+# In a CLICKHOUSE text the comma of (1,) is no mistake: it makes a tuple of one element.
+_ONE_TUPLE = (
+    "a tuple of one element written (x,) is not read; write tuple(x), as in tuple(1): "
+    "without the comma the parentheses hold the element alone"
+)
 _ARRAY_CALL_SUBSCRIPT = (
     "SQLGlot reads a subscript after array(...) as an array literal and drops the call; "
     "call arrayElement(array(1, 2), 1)"
@@ -929,6 +934,31 @@ _OPERATORS = {
     TokenType.LT_EQ_GT, TokenType.PLUS, TokenType.DASH, TokenType.STAR, TokenType.SLASH,
     TokenType.MOD, TokenType.DPIPE, TokenType.LIKE, TokenType.ILIKE, TokenType.BETWEEN,
 }  # fmt: skip
+
+
+# What the `(` of a tuple follows, where the `(` of a call follows its name and that of a
+# list follows IN.
+_BEFORE_TUPLE = _OPERATORS | {
+    TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.COMMA, TokenType.AND, TokenType.OR,
+    TokenType.NOT, TokenType.CASE, TokenType.WHEN, TokenType.THEN, TokenType.ELSE,
+    TokenType.ARROW,
+}  # fmt: skip
+
+
+def _one_element_tuple(tokens: list[Token], close: int) -> bool:
+    """Whether the `)` at ``tokens[close]``, which follows a comma, ends a tuple of one
+    element, `(x,)`."""
+    depth, commas = 0, 0
+    for i in range(close, -1, -1):
+        kind = tokens[i].token_type
+        depth += (kind in (TokenType.R_PAREN, TokenType.R_BRACKET)) - (
+            kind in (TokenType.L_PAREN, TokenType.L_BRACKET)
+        )
+        commas += depth == 1 and kind == TokenType.COMMA
+        if depth == 0:
+            opens = i == 0 or tokens[i - 1].token_type in _BEFORE_TUPLE
+            return kind == TokenType.L_PAREN and commas == 1 and opens
+    return False
 
 
 def _bound_missing(tokens: list[Token]) -> bool:
@@ -1006,7 +1036,7 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
         tokens = OssieSQL().tokenize(expression)
     except sqlglot.errors.SqlglotError:
         return None
-    for before, token in zip(tokens, tokens[1:], strict=False):
+    for i, (before, token) in enumerate(zip(tokens, tokens[1:], strict=False), 1):
         if token.token_type == TokenType.COMMA and (
             before.token_type
             in (
@@ -1020,6 +1050,9 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
             TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.R_BRACE,
             TokenType.PARTITION_BY, TokenType.ORDER_BY,
         ):  # fmt: skip
+            if clickhouse_text and token.token_type == TokenType.R_PAREN:
+                if _one_element_tuple(tokens, i):
+                    return _ONE_TUPLE
             return _EMPTY_ELEMENT
     if (problem := _frame_token_problem(expression, tokens)) or clickhouse_text:
         if not problem:

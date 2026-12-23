@@ -823,6 +823,15 @@ def _integer_constant(node: exp.Expression) -> int | None:
     return None
 
 
+def _integer_index(index: exp.Expression) -> bool:
+    """Whether the index of a subscript is an integer, which counted from 0 in Ossie SQL
+    and counts from 1 in ClickHouse: by the type SQLGlot gives it, as SQLGlot 30.40 decided
+    what to shift, or a constant that adds up to one."""
+    if _integer_constant(index) is not None:
+        return True
+    return annotate_types(index.copy()).type.this in exp.DataType.INTEGER_TYPES
+
+
 def _index_as_written(index: exp.Expression, expression: str) -> str:
     """``index`` as the author wrote it between its brackets, for the advice: SQLGlot's text
     of it may rename a call (POSITION as STR_POSITION, which the server does not know).
@@ -859,13 +868,10 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
     # would be read as a column, which the expression may have.
     subject = bracket.this.sql() if isinstance(bracket.this, exp.Column) else "<the array>"
     index = bracket.expressions[0]
-    # An integer index counted from 0 here and from 1 in ClickHouse; any other (a column, a
-    # string, an expression whose type is not an integer's) did not shift. Integer by the
-    # type SQLGlot gives it, as SQLGlot 30.40 decided what to shift; a constant is added up.
-    constant = _integer_constant(index)
-    typed = annotate_types(index.copy()).type.this in exp.DataType.INTEGER_TYPES
-    if constant is not None or typed:
-        if constant is not None:
+    # An integer index shifted; any other (a column, a string, an expression whose type is
+    # not an integer's) did not.
+    if _integer_index(index):
+        if (constant := _integer_constant(index)) is not None:
             advised = str(constant + 1)
         else:
             advised = f"{_index_as_written(index, expression)} + 1"
@@ -893,10 +899,14 @@ def _star_problem(star: exp.Star, expression: str, clickhouse_text: bool) -> str
 
 def _clickhouse_tail(expression: str, clickhouse_text: bool, joiner: str = ", or") -> str:
     """What to add to a refusal when the whole ``expression``, put in a CLICKHOUSE text,
-    is accepted as written (clickhouse_problem)."""
-    if clickhouse_text and clickhouse_problem(expression) is None:
-        return f"{joiner} {_CLICKHOUSE_TEXT}"
-    return ""
+    is accepted as written (clickhouse_problem) and means there what it meant here: not
+    with an integer index, which counts from 1 there."""
+    if not clickhouse_text or clickhouse_problem(expression) is not None:
+        return ""
+    brackets = sqlglot.parse_one(expression, read=OssieSQL).find_all(exp.Bracket)
+    if any(_integer_index(bracket.expressions[0]) for bracket in brackets):
+        return ""
+    return f"{joiner} {_CLICKHOUSE_TEXT}"
 
 
 # What the spec's grammar has no rule for and SQLGlot reads without a word

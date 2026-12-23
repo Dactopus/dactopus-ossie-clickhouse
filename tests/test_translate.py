@@ -1478,6 +1478,27 @@ def test_the_clickhouse_text_offered_for_a_subscript_runs_as_written(clickhouse,
     )
 
 
+# An integer index counts from 0 here and from 1 in a CLICKHOUSE text, so a text with one
+# would return another element there, whatever the construct the refusal is about.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "m['color'] = tags[1]",
+        "tags[n] + tags[1]",
+        "x[1]['a']",
+        "x[x[1]]",
+        "[tags[1], 2]",
+        "x IN [tags[1]]",
+    ],
+)
+def test_no_clickhouse_text_is_offered_for_an_expression_with_an_integer_index(text):
+    assert clickhouse_problem(text) is None  # it is accepted, and means something else
+    for kwargs in ({}, {"field": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert CLICKHOUSE_TEXT not in str(e.value)
+
+
 @pytest.mark.parametrize("text", VENDOR_SYNTAX)
 def test_ossie_sql_refuses_vendor_syntax(text):
     with pytest.raises(ValueError, match=re.escape(VENDOR_SYNTAX[text])):

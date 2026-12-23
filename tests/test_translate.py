@@ -1440,8 +1440,7 @@ def test_the_advised_element_is_the_one_the_subscript_returned(clickhouse, old, 
 
 
 # A CLICKHOUSE text counts from 1, as written: ClickHouse's own reading of the subscript.
-# SQLGlot 30.40 sent an integer index plus 1; 30.41 sends it as written, and a form it
-# still shifted would be refused by clickhouse_problem, never sent.
+# parse() keeps SQLGlot from adding 1 to the index.
 CLICKHOUSE_SUBSCRIPTS = {
     "tags[1]": 10,
     "tags[2]": 20,

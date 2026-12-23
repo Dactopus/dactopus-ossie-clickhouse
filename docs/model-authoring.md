@@ -228,7 +228,8 @@ model's time zone for `now()`, `today()`, `yesterday()`, `CURRENT_DATE`,
 as `if()` sent as `CASE`; and a division in `Float64`, which gives a
 `Decimal` quotient all its digits where ClickHouse alone would keep the
 dividend's scale. A subscript counts from 1 as written: `tags[1]` is the
-first element. Every query also makes an aggregate over no rows NULL,
+first element. Only a subscript directly on `array(...)` is refused; write
+`arrayElement(array(1, 2), 1)`. Every query also makes an aggregate over no rows NULL,
 as the spec's `SUM` is, so `sumIf` with no matching row is NULL where
 ClickHouse alone gives 0; `countIf` stays 0. A text ClickHouse reads
 otherwise is refused, and `validate` names the construct and what to

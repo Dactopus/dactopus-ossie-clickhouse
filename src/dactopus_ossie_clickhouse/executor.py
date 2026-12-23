@@ -561,8 +561,12 @@ class Executor:
             # return, SETTINGS included, so the answer has its columns and types. It
             # prints a named Tuple over several lines unless told not to, and without
             # backticks either way: the client's reading of each type gives the name
-            # that the header of an answer with rows would give it.
-            describe = f"DESCRIBE TABLE ({read}) SETTINGS print_pretty_type_names = 0"
+            # that the header of an answer with rows would give it. A user's
+            # describe_include_subcolumns would list x.null and the like as columns.
+            describe = (
+                f"DESCRIBE TABLE ({read}) SETTINGS print_pretty_type_names = 0, "
+                "describe_include_subcolumns = 0"
+            )
             described = self.client.query(describe).result_rows
             columns = [row[0] for row in described]
             types = [get_from_name(row[1]).name for row in described]

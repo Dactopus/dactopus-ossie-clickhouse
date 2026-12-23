@@ -23,7 +23,7 @@ from dactopus_ossie_clickhouse.planner import (
     Query,
 )
 from dactopus_ossie_clickhouse.translate import parse
-from tests.conftest import FakeClickHouse, dictionary_credentials, server_url
+from tests.conftest import FakeClickHouse, connect, dictionary_credentials, server_url
 from tests.tpcds_model import EXACT as EXACT_TPCDS
 from tests.tpcds_model import TWO_PART
 
@@ -147,6 +147,22 @@ def test_an_answer_with_no_rows_has_the_columns_and_types_of_one_with_rows(ex, d
         assert empty.types[0] == "Nullable(String)"
 
 
+def test_an_answer_with_no_rows_has_no_column_for_a_subcolumn(ex):
+    """With the user's setting describe_include_subcolumns, DESCRIBE TABLE lists the
+    subcolumns, such as country.name.null, as columns of their own."""
+    client = connect()
+    try:
+        client.set_client_setting("describe_include_subcolumns", 1)
+        own = Executor(client, load_model(FIXTURE))
+        dimensions = ("country.name",)
+        full = own.execute(Query(("revenue",), dimensions))
+        empty = own.execute(Query(("revenue",), dimensions, ("orders.amount < 0",)))
+    finally:
+        client.close()
+    assert full.rows and empty.rows == []
+    assert (empty.columns, empty.types) == (full.columns, full.types)
+
+
 def test_an_answer_with_no_rows_types_a_named_tuple_as_one_with_rows(ex, tmp_path):
     """DESCRIBE TABLE prints a named Tuple over several lines and without backticks,
     where the Native header of an answer with rows has one line with them."""
@@ -190,7 +206,7 @@ def test_an_answer_with_rows_asks_the_server_once(ex, monkeypatch):
         Query(metrics=("revenue",), dimensions=("country.name",), filters=("orders.amount < 0",))
     )
     assert len(asked) == 3
-    assert asked[2] == f"DESCRIBE TABLE ({asked[1]}) SETTINGS print_pretty_type_names = 0"
+    assert asked[2].startswith(f"DESCRIBE TABLE ({asked[1]}) SETTINGS ")
 
 
 def test_view_target_unknown_before_clickhouse_26_6():

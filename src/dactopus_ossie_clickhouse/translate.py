@@ -1075,7 +1075,9 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
     except sqlglot.errors.SqlglotError:
         return None
     for i, (before, token) in enumerate(zip(tokens, tokens[1:], strict=False), 1):
-        if token.token_type == TokenType.COMMA and (
+        # t.distinct is a column: a name after a dot is not a keyword.
+        name = i > 1 and tokens[i - 2].token_type == TokenType.DOT
+        if token.token_type == TokenType.COMMA and not name and (
             before.token_type
             in (
                 TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE, TokenType.COMMA,

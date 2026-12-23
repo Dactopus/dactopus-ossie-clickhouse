@@ -768,15 +768,18 @@ def test_nulls_in_within_group_change_nothing(ossie):
 
 def test_the_advice_for_exclude_is_ossie_sql_and_runs(clickhouse):
     with pytest.raises(ValueError, match="EXCLUDE") as e:
-        to_clickhouse("SUM(x) OVER (ORDER BY x ROWS 2 PRECEDING EXCLUDE CURRENT ROW)")
-    advised = "SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) - x"
+        to_clickhouse("SUM(x) OVER (ORDER BY k ROWS 2 PRECEDING EXCLUDE CURRENT ROW)")
+    advised = "SUM(x) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) - COALESCE(x, 0)"
     assert advised in str(e.value)
     sql = to_clickhouse(advised)
     rows = clickhouse.query(
-        f"SELECT x, {sql} AS v FROM (SELECT number + 1 AS x FROM numbers(5)) ORDER BY x"
+        "SELECT k, " + sql + " AS v FROM "
+        "(SELECT * FROM VALUES('k Int32, x Nullable(Int32)', (1, 10), (2, NULL), (3, 5), "
+        "(4, 1), (5, NULL)) ORDER BY k) ORDER BY k"
     ).result_rows
-    # x = 1..5: the sum of the row and the two before it, less the row itself
-    assert rows == [(1, 0), (2, 1), (3, 3), (4, 5), (5, 7)]
+    # The sum of the two rows before each, as EXCLUDE CURRENT ROW gives it; a row whose
+    # frame holds no other value is 0 here, where EXCLUDE CURRENT ROW gives NULL.
+    assert rows == [(1, 0), (2, 10), (3, 10), (4, 5), (5, 6)]
 
 
 # --- what the spec's grammar has no rule for and SQLGlot reads without a word -------

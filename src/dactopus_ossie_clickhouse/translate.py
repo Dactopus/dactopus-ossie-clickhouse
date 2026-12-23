@@ -382,8 +382,8 @@ def _frame_problem(spec: exp.WindowSpec) -> str | None:
         return (
             "window frame EXCLUDE is not supported, as ClickHouse has none; write the "
             "frame without it and, to leave the current row out of a SUM, subtract the "
-            "row's own value: SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND "
-            "CURRENT ROW) - x"
+            "row's own value: SUM(x) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND "
+            "CURRENT ROW) - COALESCE(x, 0)"
         )
     kind = (spec.args.get("kind") or "").upper()
     start = _bound(spec.args.get("start"), spec.args.get("start_side"))

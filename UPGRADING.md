@@ -49,10 +49,10 @@ upgrade.
     as meant. A `CLICKHOUSE` text keeps it, read as ClickHouse reads it.
   - The empty name `""`, which the server refused: write the name between
     the quotes.
-- Rewrite a slice or two indexes in a `CLICKHOUSE` text, `tags[1:2]` or
-  `tags[1,2]`, which ClickHouse has no syntax for: the text was accepted
-  and the server refused every query that read it, and now the field or
-  metric is hidden with the reason. Write `arraySlice(x, offset, length)`,
+- Rewrite a slice or two indexes in a `CLICKHOUSE` text, `tags[1:2]`,
+  `[1:2]` or `tags[1,2]`, which ClickHouse has no syntax for: the text was
+  accepted and the server refused every query that read it, and now the
+  field or metric is hidden with the reason. Write `arraySlice(x, offset, length)`,
   whose offset counts from 1, for a slice, and `x[i][j]` for element `j` of
   element `i`.
 - Expect the `CLICKHOUSE` text of a field or metric with an integer

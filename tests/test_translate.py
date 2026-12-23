@@ -2,6 +2,7 @@ import re
 
 import pytest
 import sqlglot
+from clickhouse_connect.driver.exceptions import DatabaseError
 from sqlglot import exp
 
 from dactopus_ossie_clickhouse._vendor.ossie import OssieDialectExpression, OssieExpression
@@ -1406,6 +1407,19 @@ def test_an_array_call_is_not_refused():
 def test_a_slice_is_advised_as_arraySlice():
     with pytest.raises(ValueError, match=r"arraySlice\(x, offset, length\)"):
         parse("tags[1:2]")
+
+
+# ClickHouse has no `a:b` in an array literal either: the server answers it with a syntax
+# error, so no CLICKHOUSE text is offered for one.
+@pytest.mark.parametrize("text", ["[1:2]", "[n, 1:2]", "[[1:2]]", "has([1:2], 1)"])
+def test_a_slice_in_an_array_literal_is_refused_in_both_kinds_of_text(clickhouse, text):
+    problem = clickhouse_problem(text)
+    assert problem is not None and "ClickHouse has no 'a:b' slice" in problem
+    with pytest.raises(DatabaseError, match="SYNTAX_ERROR"):
+        clickhouse.query(f"SELECT {text} FROM (SELECT 1 AS n)")
+    with pytest.raises(ValueError) as e:
+        parse(text)
+    assert CLICKHOUSE_TEXT not in str(e.value)
 
 
 def test_a_number_index_says_it_counts_from_0_here():

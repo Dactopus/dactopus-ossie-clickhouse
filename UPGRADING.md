@@ -12,6 +12,46 @@ release changed:
 new version hides, with the reason; run it on each model after an
 upgrade.
 
+## Unreleased
+
+- Rewrite what Ossie SQL now refuses, in a field, a metric or a question,
+  and in an `ANSI_SQL` text, which this executor reads as Ossie SQL.
+  Each was read without a word and sent with a meaning the author did not
+  write; a `CLICKHOUSE` text is refused for the same forms but `NOT`:
+  - A window frame's `EXCLUDE`, in any form (`EXCLUDE CURRENT ROW`,
+    `EXCLUDE NO OTHERS`, `EXCLUDE TIES`, `EXCLUDE GROUP`). It used to be
+    ignored, so `SUM(x) OVER (ORDER BY k ROWS 2 PRECEDING EXCLUDE CURRENT
+    ROW)` summed the current row too and returned a wrong number: expect a
+    metric or question that wrote it to be hidden or refused, and check
+    the numbers it gave. Write the frame without `EXCLUDE` and, to leave the
+    current row out of a `SUM`, subtract the row's own value:
+    `SUM(x) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) - x`.
+  - A list with an element left out: `x IN (,1, 9)`, `COALESCE(x,,,9)`,
+    `CAST(x AS DECIMAL(,2))`, `PARTITION BY ,y`. Remove the extra comma.
+  - A window frame with a bound missing: `ROWS`, `ROWS BETWEEN 1
+    PRECEDING`, `ROWS 1 PRECEDING AND`. It used to end at the current row.
+    Write both bounds, `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`, or the
+    shorthand `ROWS 1 PRECEDING`.
+  - A named window, `OVER w` or `OVER (w ORDER BY x)`: no question has a
+    `WINDOW` clause to define it. Write the window inside `OVER (...)`.
+  - `NOT` as an operand, `x = NOT a`, `1 + NOT a`, `x IN (NOT a)`:
+    parenthesize it, `x = (NOT a)`. A `CLICKHOUSE` text keeps it, read as
+    ClickHouse reads it.
+  - The empty name `""`: write the name between the quotes.
+- Expect the `CLICKHOUSE` text of a field or metric with an integer
+  subscript, `tags[1]`, `tags[-1]`, `splitByChar(',', s)[1]`, to be
+  accepted and sent as written, counting from 1 as ClickHouse does. It was
+  refused. Ossie SQL still refuses `x[i]`, and the advice for an integer
+  index is `arrayElement(x, i + 1)`, as in 0.20.0 (the index counted from 0
+  there).
+- The lower bound of `sqlglot` is now 30.41: SQLGlot 30.40 sent an integer
+  subscript plus 1, which 30.41 no longer does. A tool that pins SQLGlot
+  below 30.41 needs an older release of this package.
+- An answer with no rows now has its `columns` and `types`, those of the
+  same question with rows: `Result.columns` and `Result.types` were empty.
+  The executor asks the server for them (`DESCRIBE TABLE` of the query),
+  so a caller that handled an empty list for them can drop that case.
+
 ## 0.20.0
 
 - Expect a relationship that declares `cardinality: OneToMany` to be joined

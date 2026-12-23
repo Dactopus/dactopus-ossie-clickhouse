@@ -409,6 +409,20 @@ def test_format_must_be_literal():
         ("SUM(v) OVER (ORDER BY k RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)", r"frame"),
         ("SUM(v) OVER (ORDER BY k RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)", r"frame"),
         ("SUM(v) OVER (ORDER BY k GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW)", r"frame"),
+        # EXCLUDE: SQLGlot reads it and writes the frame without it, a wrong number
+        ("SUM(x) OVER (ORDER BY x ROWS 2 PRECEDING EXCLUDE CURRENT ROW)", r"EXCLUDE"),
+        (
+            "SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS)",
+            r"EXCLUDE",
+        ),
+        (
+            "SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES)",
+            r"EXCLUDE",
+        ),
+        (
+            "SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE GROUP)",
+            r"EXCLUDE",
+        ),
         # NULLS FIRST | LAST belongs to a window's ORDER BY and WITHIN GROUP only
         ("ARRAY_AGG(x ORDER BY y NULLS FIRST)", r"NULLS FIRST is allowed only in a window's"),
         # compliance/expressions/invalid.txt
@@ -750,6 +764,19 @@ def test_nulls_in_within_group_change_nothing(ossie):
     # percentile skips NULLs, so the SQL is that of the item without it.
     without = ossie.replace(" NULLS LAST", "").replace(" NULLS FIRST", "")
     assert to_clickhouse(ossie) == to_clickhouse(without)
+
+
+def test_the_advice_for_exclude_is_ossie_sql_and_runs(clickhouse):
+    with pytest.raises(ValueError, match="EXCLUDE") as e:
+        to_clickhouse("SUM(x) OVER (ORDER BY x ROWS 2 PRECEDING EXCLUDE CURRENT ROW)")
+    advised = "SUM(x) OVER (ORDER BY x ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) - x"
+    assert advised in str(e.value)
+    sql = to_clickhouse(advised)
+    rows = clickhouse.query(
+        f"SELECT x, {sql} AS v FROM (SELECT number + 1 AS x FROM numbers(5)) ORDER BY x"
+    ).result_rows
+    # x = 1..5: the sum of the row and the two before it, less the row itself
+    assert rows == [(1, 0), (2, 1), (3, 3), (4, 5), (5, 7)]
 
 
 # --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------

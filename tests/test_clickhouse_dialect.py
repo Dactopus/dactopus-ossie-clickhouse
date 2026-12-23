@@ -181,6 +181,10 @@ REFUSED = [
     ("CAST(status AS LowCardinality(String))", "a type of ClickHouse's own"),
     ("dayofyear(created_at)", "would send toDayOfYear(created_at) instead"),
     # Ossie SQL refuses these, and the refusal says so.
+    (
+        "sum(amount) OVER (ORDER BY id ROWS 2 PRECEDING EXCLUDE CURRENT ROW)",
+        "read as Ossie SQL: window frame EXCLUDE is not supported",
+    ),
     ("quantile(0.9)(amount)", "read as Ossie SQL: ClickHouse's parametric call"),
     ("dateDiff('day', created_at, now(), 'UTC')", "read as Ossie SQL: cannot parse"),
 ]

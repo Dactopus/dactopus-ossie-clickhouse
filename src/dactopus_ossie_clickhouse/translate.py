@@ -777,6 +777,9 @@ def _array_call_subscript(expression: str, tokens: list[Token], i: int) -> exp.B
             break
     if k == 0 or tokens[k - 1].text.upper() != "ARRAY":
         return None
+    # The type of a cast is not a call: x::Array(String)[1] subscripts the cast.
+    if k > 1 and tokens[k - 2].token_type == TokenType.DCOLON:
+        return None
     inner: list[Token] = []
     depth = 0
     for token in tokens[i:]:

@@ -19,6 +19,7 @@ import sqlglot
 import sqlglot.errors
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
+from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.parser import Parser
 from sqlglot.tokens import Token, TokenType
 
@@ -822,6 +823,33 @@ def _integer_constant(node: exp.Expression) -> int | None:
     return None
 
 
+def _index_as_written(index: exp.Expression, expression: str) -> str:
+    """``index`` as the author wrote it between its brackets, for the advice: SQLGlot's text
+    of it may rename a call (POSITION as STR_POSITION, which the server does not know).
+    SQLGlot's text where what was written is itself refused (`n::int`)."""
+    tokens = OssieSQL().tokenize(expression)
+    for i, token in enumerate(tokens):
+        if token.token_type != TokenType.L_BRACKET:
+            continue
+        depth = 0
+        for j in range(i, len(tokens)):
+            depth += (tokens[j].token_type == TokenType.L_BRACKET) - (
+                tokens[j].token_type == TokenType.R_BRACKET
+            )
+            if depth == 0:
+                break
+        if j <= i + 1:
+            continue
+        written = expression[tokens[i + 1].start : tokens[j - 1].end + 1]
+        try:
+            if sqlglot.parse_one(written, read=OssieSQL) == index:
+                parse(written)
+                return written
+        except (ValueError, sqlglot.errors.SqlglotError):
+            continue
+    return index.sql(dialect=OssieSQL)
+
+
 def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: bool) -> str:
     """The refusal of ``bracket``, a subscript, with the form to write instead."""
     if isinstance(bracket.expressions[0], exp.Slice):
@@ -831,17 +859,23 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
     # would be read as a column, which the expression may have.
     subject = bracket.this.sql() if isinstance(bracket.this, exp.Column) else "<the array>"
     index = bracket.expressions[0]
-    # An index that is an integer constant (1, -1, 1 + 1) counted from 0 here and from 1 in
-    # ClickHouse; any other (a column, a string, an expression of a column) did not shift.
+    # An integer index counted from 0 here and from 1 in ClickHouse; any other (a column, a
+    # string, an expression whose type is not an integer's) did not shift. Integer by the
+    # type SQLGlot gives it, as SQLGlot 30.40 decided what to shift; a constant is added up.
     constant = _integer_constant(index)
-    if constant is not None:
+    typed = annotate_types(index.copy()).type.this in exp.DataType.INTEGER_TYPES
+    if constant is not None or typed:
+        if constant is not None:
+            advised = str(constant + 1)
+        else:
+            advised = f"{_index_as_written(index, expression)} + 1"
         return (
-            f"{_SUBSCRIPT}arrayElement({subject}, {constant + 1}): an integer index counts "
+            f"{_SUBSCRIPT}arrayElement({subject}, {advised}): an integer index counts "
             "from 0 in a subscript here, and arrayElement counts from 1, so add 1 to it"
         )
     return (
-        f"{_SUBSCRIPT}arrayElement({subject}, {index.sql()}) for an Array or a Map"
-        f"{_clickhouse_tail(expression, clickhouse_text)}"
+        f"{_SUBSCRIPT}arrayElement({subject}, {_index_as_written(index, expression)}) for an "
+        f"Array or a Map{_clickhouse_tail(expression, clickhouse_text)}"
     )
 
 

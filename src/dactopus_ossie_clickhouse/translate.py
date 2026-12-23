@@ -436,6 +436,17 @@ AGG_RULE = (
 )
 
 
+def message_sql(node: exp.Expression) -> str:
+    """``node`` of a model's expression for a message, in the default dialect, with each
+    subscript's index as written: parse() sets offset=1 on a CLICKHOUSE text's subscripts,
+    by which that dialect, which counts from 0, would print tags[1] as tags[0]."""
+    if node.find(exp.Bracket):
+        node = node.copy()
+        for bracket in node.find_all(exp.Bracket):
+            bracket.set("offset", None)
+    return node.sql()
+
+
 def agg_call(node: exp.Expression) -> bool:
     """A call of AGG, in any capitalization, in a tree from parse()."""
     return isinstance(node, exp.Anonymous) and node.name.upper() == "AGG"
@@ -522,7 +533,7 @@ def _agg_shape_problem(node: exp.Anonymous) -> str | None:
     while isinstance(inner.parent, modifiers) and inner.arg_key == "this":
         inner = outer = inner.parent
     if outer is not None:
-        return f"{outer.sql()} is not allowed; {AGG_RULE}"
+        return f"{message_sql(outer)} is not allowed; {AGG_RULE}"
     return None
 
 
@@ -1276,7 +1287,7 @@ def convert_format(fmt: str) -> str:
 def _fmt_literal(node: exp.Expression | None) -> exp.Literal:
     if not isinstance(node, exp.Literal) or not node.is_string:
         raise ValueError(
-            f"date format must be a string literal, got {node.sql() if node else None}"
+            f"date format must be a string literal, got {message_sql(node) if node else None}"
         )
     return exp.Literal.string(convert_format(node.this))
 

@@ -841,6 +841,155 @@ def _clickhouse_tail(expression: str, clickhouse_text: bool, joiner: str = ", or
     return ""
 
 
+# What the spec's grammar has no rule for and SQLGlot reads without a word
+# (compliance/expressions/invalid.txt): it drops an omitted list element, and a frame
+# with a bound missing reads as one that ends at the current row. Found in the tokens,
+# where a string, a quoted name or a comment holding a comma or a keyword is not one.
+_EMPTY_ELEMENT = (
+    "a list has an element missing (a comma that follows an opening parenthesis, "
+    "another comma or BY, or DISTINCT); write the list without the extra comma, "
+    "as in COALESCE(x, 9)"
+)
+_FRAME_BOUND = (
+    "a window frame needs a bound at each end; write ROWS BETWEEN 1 PRECEDING AND "
+    "CURRENT ROW, or ROWS 1 PRECEDING for a frame that ends at the current row"
+)
+_NOT_OPERAND = "NOT is not an operand in Ossie SQL; parenthesize it, as in x = (NOT a)"
+_NAMED_WINDOW = (
+    "a named window is not supported, as no question has a WINDOW clause to define it; "
+    "write the window inside OVER, as in OVER (PARTITION BY y ORDER BY x)"
+)
+_EMPTY_NAME = 'an empty name ("") is not a name; write the name between the quotes, as in "x y"'
+_FRAME_KEYWORDS = {"ROWS", "RANGE", "GROUPS"}
+# A token that ends a value: a frame's keyword follows one in a window (`ORDER BY x ROWS`),
+# where a column of that name follows BY, a comma or an operator (`ORDER BY rows`).
+_VALUE_END = {
+    TokenType.VAR, TokenType.IDENTIFIER, TokenType.NUMBER, TokenType.STRING,
+    TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.ASC, TokenType.DESC,
+}  # fmt: skip
+# An operator whose operand NOT cannot be. IS is not one (`x IS NOT NULL`); FROM is, only
+# in IS DISTINCT FROM.
+_OPERATORS = {
+    TokenType.EQ, TokenType.NEQ, TokenType.LT, TokenType.LTE, TokenType.GT, TokenType.GTE,
+    TokenType.LT_EQ_GT, TokenType.PLUS, TokenType.DASH, TokenType.STAR, TokenType.SLASH,
+    TokenType.MOD, TokenType.DPIPE, TokenType.LIKE, TokenType.ILIKE, TokenType.BETWEEN,
+}  # fmt: skip
+
+
+def _bound_missing(tokens: list[Token]) -> bool:
+    """Whether the tokens of a frame's bound, `n PRECEDING`, `UNBOUNDED FOLLOWING` or
+    `CURRENT ROW`, leave it unfinished."""
+    words = [t.text.upper() for t in tokens]
+    if words[-2:] == ["CURRENT", "ROW"]:
+        return False
+    return len(words) < 2 or words[-1] not in ("PRECEDING", "FOLLOWING")
+
+
+def _frame_incomplete(frame: list[Token]) -> bool:
+    """Whether the tokens after ROWS, RANGE or GROUPS lack a bound: `ROWS`, `ROWS BETWEEN
+    1 PRECEDING`, `ROWS 1 PRECEDING AND`. SQLGlot reads each as a frame with a start only."""
+    for i, token in enumerate(frame):
+        if token.text.upper() == "EXCLUDE":
+            frame = frame[:i]
+            break
+    if not frame:
+        return True
+    if frame[0].token_type != TokenType.BETWEEN:
+        return any(t.token_type == TokenType.AND for t in frame) or _bound_missing(frame)
+    depth = 0
+    for i, token in enumerate(frame):
+        depth += (token.token_type == TokenType.L_PAREN) - (token.token_type == TokenType.R_PAREN)
+        if depth == 0 and token.token_type == TokenType.AND:
+            return _bound_missing(frame[1:i]) or _bound_missing(frame[i + 1 :])
+    return True
+
+
+def _frame_token_problem(tokens: list[Token]) -> str | None:
+    for i, token in enumerate(tokens[:-1]):
+        if token.text.upper() != "OVER" or tokens[i + 1].token_type != TokenType.L_PAREN:
+            continue
+        depth = 0
+        for j in range(i + 1, len(tokens)):
+            depth += (tokens[j].token_type == TokenType.L_PAREN) - (
+                tokens[j].token_type == TokenType.R_PAREN
+            )
+            if depth == 0:
+                break
+            if (
+                depth == 1
+                and tokens[j].text.upper() in _FRAME_KEYWORDS
+                and (j == i + 2 or tokens[j - 1].token_type in _VALUE_END
+                     or tokens[j - 1].text.upper() in ("FIRST", "LAST"))
+            ):  # fmt: skip
+                # The frame ends where the window does.
+                end = j + 1
+                inner = 1
+                while end < len(tokens):
+                    inner += (tokens[end].token_type == TokenType.L_PAREN) - (
+                        tokens[end].token_type == TokenType.R_PAREN
+                    )
+                    if inner == 0:
+                        break
+                    end += 1
+                return _FRAME_BOUND if _frame_incomplete(tokens[j + 1 : end]) else None
+    return None
+
+
+def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
+    """What ``expression`` has in its tokens that the spec's grammar has no rule for and
+    SQLGlot reads anyway, or None. A CLICKHOUSE text keeps NOT for an operand, as ClickHouse
+    reads it."""
+    try:
+        tokens = OssieSQL().tokenize(expression)
+    except sqlglot.errors.SqlglotError:
+        return None
+    for before, token in zip(tokens, tokens[1:], strict=False):
+        if token.token_type == TokenType.COMMA and (
+            before.token_type
+            in (
+                TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE, TokenType.COMMA,
+                TokenType.PARTITION_BY, TokenType.ORDER_BY, TokenType.DISTINCT,
+            )
+        ):  # fmt: skip
+            return _EMPTY_ELEMENT
+    if (problem := _frame_token_problem(tokens)) or clickhouse_text:
+        return problem
+    for i, token in enumerate(tokens[1:], 1):
+        before = tokens[i - 1]
+        if token.token_type == TokenType.NOT and (
+            before.token_type in _OPERATORS
+            or (
+                before.token_type == TokenType.FROM
+                and tokens[max(i - 2, 0)].text.upper() == "DISTINCT"
+            )
+        ):
+            return _NOT_OPERAND
+    return None
+
+
+def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
+    """What ``node`` is that the spec's grammar has no rule for and SQLGlot reads anyway."""
+    if isinstance(node, exp.Window) and node.args.get("alias"):
+        return _NAMED_WINDOW
+    if isinstance(node, exp.Identifier) and node.this == "":
+        return _EMPTY_NAME
+    if clickhouse_text:
+        return None
+    # NOT in a list of IN, or at either end of BETWEEN, unparenthesized; the author's
+    # parentheses are a Paren, SQLGlot's are looked through.
+    operands = []
+    if isinstance(node, exp.In):
+        operands = node.expressions
+    elif isinstance(node, exp.Between):
+        operands = [node.args.get("low"), node.args.get("high")]
+    for operand in operands:
+        while isinstance(operand, exp.Paren) and "written" not in operand.meta:
+            operand = operand.this
+        if isinstance(operand, exp.Not):
+            return _NOT_OPERAND
+    return None
+
+
 def _vendor_syntax(
     expression: str, tree: exp.Expression, clickhouse_text: bool = True
 ) -> str | None:
@@ -903,7 +1052,11 @@ def parse(
         problem := _vendor_syntax(expression, tree, not in_question)
     ):
         raise ValueError(f"{problem}: {expression!r}")
+    if problem := _token_problem(expression, isinstance(expression, ClickHouseText)):
+        raise ValueError(f"{problem}: {expression!r}")
     for node in tree.walk():
+        if problem := _tree_problem(node, isinstance(expression, ClickHouseText)):
+            raise ValueError(f"{problem}: {expression!r}")
         if metric_call(node):
             if not isinstance(expression, ClickHouseText):
                 where = "question" if in_question else "field" if field else "metric"

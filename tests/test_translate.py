@@ -779,6 +779,124 @@ def test_the_advice_for_exclude_is_ossie_sql_and_runs(clickhouse):
     assert rows == [(1, 0), (2, 1), (3, 3), (4, 5), (5, 7)]
 
 
+# --- what the spec's grammar has no rule for and SQLGlot reads without a word -------
+# compliance/expressions/invalid.txt
+
+EMPTY_ELEMENT = [
+    "x IN (,1, 9)",
+    "x NOT IN (1,,9)",
+    "SUM(,x)",
+    "COUNT(DISTINCT ,x)",
+    "COALESCE(x,,,9)",
+    "SUM(x) OVER (PARTITION BY ,y)",
+    "ROW_NUMBER() OVER (ORDER BY x,,y)",
+    "PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ,x)",
+    "CAST(x AS DECIMAL(,2))",
+]
+MISSING_BOUND = [
+    "SUM(x) OVER (ORDER BY x ROWS)",
+    "SUM(x) OVER (ROWS)",
+    "SUM(x) OVER (ORDER BY x ROWS BETWEEN)",
+    "SUM(x) OVER (ORDER BY x ROWS BETWEEN AND CURRENT ROW)",
+    "SUM(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING)",
+    "SUM(x) OVER (ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND)",
+    "SUM(x) OVER (ORDER BY x ROWS 1 PRECEDING AND)",
+    "SUM(x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND 1)",
+    "SUM(x) OVER (ORDER BY x ROWS UNBOUNDED)",
+]
+NAMED_WINDOW = [
+    "COUNT(*) OVER w",
+    "SUM(x) OVER W",
+    "SUM(x) OVER (w)",
+    "SUM(x) OVER (w ORDER BY x)",
+    "SUM(x) over (W order by x rows between 1 preceding and current row)",
+    "ROW_NUMBER() OVER w",
+]
+NOT_OPERAND = [
+    "x = NOT a",
+    "x IN (NOT a)",
+    "x NOT IN (1, NOT a)",
+    "x BETWEEN NOT a AND b",
+    "x BETWEEN a AND NOT b",
+    "x LIKE NOT a",
+    "x IS DISTINCT FROM NOT a",
+    "x IS NOT DISTINCT FROM NOT a",
+    "1 + NOT a",
+    "2 % NOT flag",
+    "- NOT a",
+    "+ NOT a",
+    "x || NOT a",
+]
+
+
+@pytest.mark.parametrize("text", [*EMPTY_ELEMENT, *MISSING_BOUND, *NAMED_WINDOW, '""'])
+def test_a_form_sqlglot_reads_without_a_word_is_refused_in_both_kinds_of_text(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        with pytest.raises(ValueError):
+            parse(text, **kwargs)
+    with pytest.raises(ValueError):
+        parse(ClickHouseText(text))
+
+
+@pytest.mark.parametrize("text", NOT_OPERAND)
+def test_not_as_an_operand_is_refused_in_ossie_sql_and_read_in_a_clickhouse_text(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        with pytest.raises(ValueError, match="parenthesize it"):
+            parse(text, **kwargs)
+    parse(ClickHouseText(text))
+
+
+BETWEEN_FRAME = "ROWS BETWEEN 1 PRECEDING AND CURRENT ROW"
+
+
+@pytest.mark.parametrize(
+    ("refused", "example", "wrap"),
+    [
+        ("COALESCE(x,,,9)", "COALESCE(x, 9)", "{}"),
+        ("SUM(x) OVER (ORDER BY x ROWS)", BETWEEN_FRAME, "SUM(x) OVER (ORDER BY x {})"),
+        ("SUM(x) OVER (ORDER BY x ROWS)", "ROWS 1 PRECEDING", "SUM(x) OVER (ORDER BY x {})"),
+        ("SUM(x) OVER w", "OVER (PARTITION BY y ORDER BY x)", "SUM(x) {}"),
+        ("x = NOT a", "x = (NOT a)", "{}"),
+        ('""', '"x y"', "{}"),
+    ],
+)  # fmt: skip
+def test_the_example_in_each_of_those_refusals_is_accepted(refused, example, wrap):
+    with pytest.raises(ValueError) as e:
+        parse(refused)
+    assert example in str(e.value)
+    assert to_clickhouse(wrap.format(example))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SUM(x) OVER (ORDER BY rows BETWEEN 1 AND 2)",
+        "SUM(x) OVER (ORDER BY rows BETWEEN 1 AND 2 ROWS UNBOUNDED PRECEDING)",
+        "SUM(x) OVER (PARTITION BY range ORDER BY rows, groups)",
+        "SUM(x) OVER (ORDER BY x ROWS 2 PRECEDING)",
+        "SUM(x) OVER (ORDER BY x ROWS CURRENT ROW)",
+        "SUM(x) OVER (ORDER BY x DESC NULLS LAST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)",
+        "SUM(x) OVER (ORDER BY x RANGE UNBOUNDED PRECEDING)",
+        "SUM(x) OVER (PARTITION BY w ORDER BY w)",
+        "COALESCE(x, ',,', 'a (,b')",
+        'f("a,,b", x) IN (1, NOT a OR b)',
+        "x IS NOT NULL AND NOT y IN (1)",
+        "x BETWEEN 1 AND 2 AND NOT y",
+        "COALESCE(NOT a, FALSE)",
+        "MOD(NOT flag, 2)",
+        "(x IN (1, 2)) = (NOT a)",
+    ],
+)
+def test_a_valid_form_is_not_taken_for_one_of_those(text):
+    # A column named rows or range, a comma or a keyword in a string or a quoted name,
+    # NOT where an operand is not required.
+    parse(text)
+
+
+def test_a_clickhouse_text_keeps_a_trailing_comma_and_a_tuple():
+    parse(ClickHouseText("x IN (1,)"))
+
+
 # --- syntax of a vendor, which Ossie SQL refuses (apache/ossie#841) ----------------
 
 STAR = "'*' is allowed in Ossie SQL only as COUNT(*), the count of all rows"

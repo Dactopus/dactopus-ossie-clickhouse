@@ -227,7 +227,8 @@ model's time zone for `now()`, `today()`, `yesterday()`, `CURRENT_DATE`,
 `CURRENT_TIMESTAMP` and `dateDiff`; spellings that mean the same, such
 as `if()` sent as `CASE`; and a division in `Float64`, which gives a
 `Decimal` quotient all its digits where ClickHouse alone would keep the
-dividend's scale. Every query also makes an aggregate over no rows NULL,
+dividend's scale. A subscript counts from 1 as written: `tags[1]` is the
+first element. Every query also makes an aggregate over no rows NULL,
 as the spec's `SUM` is, so `sumIf` with no matching row is NULL where
 ClickHouse alone gives 0; `countIf` stays 0. A text ClickHouse reads
 otherwise is refused, and `validate` names the construct and what to
@@ -237,7 +238,6 @@ write instead:
 |---|---|
 | `length(s)`, bytes | `OCTET_LENGTH(s)`; `lengthUTF8(s)` for characters |
 | `position(s, 'x')` | `position('x' IN s)` |
-| `tags[1]` | `arrayElement(tags, 1)` |
 | `round(x, 2)` | `roundBankers(x, 2)` for a `Float64`; `ROUND` in `sql` for a `Decimal` |
 | `a % b` | `modulo(a, b)`, or `MOD` in `sql` |
 | `median(x)` | `MEDIAN(x)` in `sql`, exact |
@@ -258,7 +258,7 @@ refusal says what to write instead:
 | `x::int` | `CAST(x AS INT)` |
 | `ARRAY[1, 2]`, `[1, 2]` | `array(1, 2)`, or the expression as a `CLICKHOUSE` text |
 | `x IN [1, 2]` | `x IN (1, 2)`, or the expression as a `CLICKHOUSE` text |
-| `x[1]`, an integer index | `arrayElement(x, 2)`: `x[i]` counted from 0 here, `arrayElement` counts from 1, so add 1 to a number |
+| `x[1]`, an integer index | `arrayElement(x, 2)`: `x[i]` counted from 0 here, `arrayElement` counts from 1, so add 1 to a number; as a `CLICKHOUSE` text, `x[1]` counts from 1, as ClickHouse does |
 | `x[n]`, `m['color']`, a column, an expression or a Map key as the index | `arrayElement(x, n)`, `arrayElement(m, 'color')` as written, or the expression as a `CLICKHOUSE` text |
 | `{'a': 1}` | `map('a', 1)` |
 | `x LIKE 'a!%' ESCAPE '!'` | in a field or metric, the expression as a `CLICKHOUSE` text; in a question, a test for the text as written, where a `%` or `_` stands for itself: `x = 'a%'`, `CONTAINS(x, 'a%')`, `STARTSWITH(x, 'a%')` or `ENDSWITH(x, 'a%')` |
@@ -375,7 +375,8 @@ by `validate` (ClickHouse refuses them; foundational semantics,
 the merged specification does not define them).
 Frames are the spec's: `ROWS` frames that hold the current row and
 `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`; others are
-rejected. A window's `ORDER BY` takes `NULLS FIRST` or `NULLS LAST`;
+rejected, `EXCLUDE` included (ClickHouse has none), and so is a named window
+(`OVER w`). A window's `ORDER BY` takes `NULLS FIRST` or `NULLS LAST`;
 without it, NULL is the largest value: last for `ASC`, first for `DESC`
 (the spec's rule, "Window ORDER BY NULL Placement").
 

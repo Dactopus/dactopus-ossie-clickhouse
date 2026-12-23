@@ -723,8 +723,8 @@ _ESCAPE_TEST_FOR_TEXT = (
 )
 # Each message names a form that is accepted where it says to put it (test_translate.py
 # runs them): a CLICKHOUSE text is offered only for a form clickhouse_problem accepts.
-# `{...}` is not one (the server refuses `{'a': 1}` too), and `x[i]` is not where SQLGlot
-# offsets the index (ClickHouse's counts from 1, so clickhouse_problem asks for arrayElement).
+# `{...}` is not one (the server refuses `{'a': 1}` too), and `x[i]` with an integer index
+# is not: a CLICKHOUSE text counts from 1, and Ossie SQL did from 0.
 _CAST = "'::' casts are not part of Ossie SQL; write CAST(x AS type)"
 _BRACE = "'{...}' literals are not part of Ossie SQL; write map(key, value) for a map"
 _LITERAL = "'[...]' array literals are not part of Ossie SQL; write array(1, 2)"
@@ -734,10 +734,12 @@ _IN_LITERAL = (
     "'[...]' array literals are not part of Ossie SQL; right of IN write the values "
     "in parentheses: x IN (1, 2)"
 )
-# `x[i]` with an integer index was read from 0 in Ossie SQL and sent as x[i + 1]
-# (docs/decisions/clickhouse-dialect.md), so arrayElement(x, i), which counts from 1,
-# would return the element before the one x[i] did. An index of any other type was sent
-# as written, where arrayElement(x, i) reads it alike, for an Array and for a Map.
+# `x[i]` with an integer index was read from 0 in Ossie SQL and sent as x[i + 1] before
+# 0.20.0 refused it (docs/decisions/clickhouse-dialect.md), so arrayElement(x, i), which
+# counts from 1, would return the element before the one x[i] did: the advice adds 1, and
+# does so here, whatever SQLGlot sends (30.41 no longer offsets an index whose container
+# has no known type). An index of any other type was sent as written, where
+# arrayElement(x, i) reads it alike, for an Array and for a Map.
 _SUBSCRIPT = "'x[i]' subscripts are not part of Ossie SQL; write "
 _SLICE = (
     "'x[a:b]' slices are not part of Ossie SQL; write arraySlice(x, offset, length), "
@@ -797,6 +799,26 @@ def _array_call_subscript(expression: str, tokens: list[Token], i: int) -> exp.B
     return exp.Bracket(this=call, expressions=[index])
 
 
+def _integer_constant(node: exp.Expression) -> int | None:
+    """The value of ``node`` when it is an integer constant: a whole number, a sign, the
+    arithmetic of such numbers and a cast of one to an integer type; else None."""
+    if isinstance(node, exp.Literal):
+        return int(node.this) if node.is_int else None
+    if isinstance(node, exp.Paren):
+        return _integer_constant(node.this)
+    if isinstance(node, exp.Neg):
+        inner = _integer_constant(node.this)
+        return None if inner is None else -inner
+    if isinstance(node, exp.Cast):
+        return _integer_constant(node.this) if node.to.this in exp.DataType.INTEGER_TYPES else None
+    if isinstance(node, exp.Add | exp.Sub | exp.Mul):
+        left, right = _integer_constant(node.this), _integer_constant(node.expression)
+        if left is None or right is None:
+            return None
+        return {exp.Add: left + right, exp.Sub: left - right, exp.Mul: left * right}[type(node)]
+    return None
+
+
 def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: bool) -> str:
     """The refusal of ``bracket``, a subscript, with the form to write instead."""
     if isinstance(bracket.expressions[0], exp.Slice):
@@ -806,13 +828,12 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
     # would be read as a column, which the expression may have.
     subject = bracket.this.sql() if isinstance(bracket.this, exp.Column) else "<the array>"
     index = bracket.expressions[0]
-    # The index SQLGlot sent: it counts from 0 here and from 1 in ClickHouse, and offsets
-    # an index it types as an integer (1, -1, 1 + 1), not any other (a column, a string).
-    copy = bracket.copy()
-    shifted = exp.apply_index_offset(copy.this, copy.expressions, 1)[0]
-    if shifted != copy.expressions[0]:
+    # An index that is an integer constant (1, -1, 1 + 1) counted from 0 here and from 1 in
+    # ClickHouse; any other (a column, a string, an expression of a column) did not shift.
+    constant = _integer_constant(index)
+    if constant is not None:
         return (
-            f"{_SUBSCRIPT}arrayElement({subject}, {shifted.sql()}): an integer index counts "
+            f"{_SUBSCRIPT}arrayElement({subject}, {constant + 1}): an integer index counts "
             "from 0 in a subscript here, and arrayElement counts from 1, so add 1 to it"
         )
     return (
@@ -1586,8 +1607,8 @@ _CLICKHOUSE_READINGS: tuple[tuple[Callable[[exp.Expression, exp.Expression], boo
     ),
     (
         lambda n, _: isinstance(n, exp.Bracket),
-        "an array index counts from 1 in ClickHouse and from 0 in this executor's "
-        "reading of `[i]`; call `arrayElement(array, i)`",
+        "an array index counts from 1 in ClickHouse, and SQLGlot would send this one "
+        "shifted; call `arrayElement(array, i)`",
     ),
     (
         # round(x, d) with a d that is not a whole number literal is sent as written.

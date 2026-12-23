@@ -1166,9 +1166,11 @@ def test_the_clickhouse_text_offered_for_count_distinct_star_runs_as_written(cli
 
 
 # A subscript is classified by its tree, not by the token before `[`: `date`, `values` and
-# `CASE ... END` are keywords, and a subscript after them is still one. An integer literal
+# `CASE ... END` are keywords, and a subscript after them is still one. An integer constant
 # index counted from 0 in Ossie SQL (SQLGlot sent x[i + 1]); any other index was sent as
-# written, where arrayElement(x, i) reads it alike. text: (advice, offers a CLICKHOUSE text)
+# written, where arrayElement(x, i) reads it alike. text: (advice, offers a CLICKHOUSE text).
+# A CLICKHOUSE text with an integer index is no advice: it counts from 1 as written, and is
+# accepted (test_clickhouse_dialect.py), so the message does not offer it for the integer.
 SUBSCRIPT_WAYS = {
     "tags[1]": ("arrayElement(tags, 2)", False),
     "tags[0]": ("arrayElement(tags, 1)", False),
@@ -1182,8 +1184,11 @@ SUBSCRIPT_WAYS = {
     "m['color']": ("arrayElement(m, 'color')", True),
     "date[n]": ("arrayElement(date, n)", True),
     "tags[n + 1]": ("arrayElement(tags, n + 1)", True),
-    # SQLGlot offset -1 to 0 as it did 1 to 2; clickhouse_problem refuses both
+    # -1 counted from 0 as 1 did: the element before the first, which arrayElement answers
+    # with the default
     "tags[-1]": ("arrayElement(tags, 0)", False),
+    "tags[1 + 1]": ("arrayElement(tags, 3)", False),
+    "tags[CAST(1 AS INT)]": ("arrayElement(tags, 2)", False),
 }
 
 
@@ -1194,7 +1199,8 @@ def test_a_subscript_is_advised_by_its_index(text):
         parse(text)
     assert advice in str(e.value) and "array literal" not in str(e.value)
     assert (CLICKHOUSE_TEXT in str(e.value)) == offers
-    assert (clickhouse_problem(text) is None) == offers
+    if offers:
+        assert clickhouse_problem(text) is None
     for kwargs in ({"question": True}, {"named": True}):
         with pytest.raises(ValueError) as e:
             parse(text, **kwargs)
@@ -1260,25 +1266,58 @@ def test_a_number_index_says_it_counts_from_0_here():
     assert "arrayElement(tags, 2)" in str(e.value)
 
 
-# What each form returned before this branch (SQLGlot sent it, and ClickHouse read it) and
-# what the advice returns, on one row.
+# What each form returned before 0.20.0 refused it, which counted an integer index from 0
+# (SQLGlot 30.40 sent x[i + 1]), written out, and what the advice returns, on one row of
+# tags = [10, 20, 30], n = 1, m = {'color': 'red'}.
 OLD_AND_ADVISED = [
-    ("tags[1]", "arrayElement(tags, 2)"),
-    ("tags[0]", "arrayElement(tags, 1)"),
-    ("tags[n]", "arrayElement(tags, n)"),
-    ("tags[n + 1]", "arrayElement(tags, n + 1)"),
-    ("m['color']", "arrayElement(m, 'color')"),
-    ("tags[-1]", "arrayElement(tags, 0)"),
+    ("tags[1]", "arrayElement(tags, 2)", 20),
+    ("tags[0]", "arrayElement(tags, 1)", 10),
+    ("tags[1 + 1]", "arrayElement(tags, 3)", 30),
+    ("tags[n]", "arrayElement(tags, n)", 10),
+    ("tags[n + 1]", "arrayElement(tags, n + 1)", 20),
+    ("m['color']", "arrayElement(m, 'color')", "red"),
+    ("tags[-1]", "arrayElement(tags, 0)", 0),  # the element before the first: the default
 ]
 ONE_ROW = "FROM (SELECT [10, 20, 30] AS tags, 1 AS n, map('color', 'red') AS m)"
 
 
-@pytest.mark.parametrize(("old", "advised"), OLD_AND_ADVISED)
-def test_the_advised_element_is_the_one_the_subscript_returned(clickhouse, old, advised):
-    before = sqlglot.transpile(old, write="clickhouse")[0]
+@pytest.mark.parametrize(("old", "advised", "element"), OLD_AND_ADVISED)
+def test_the_advised_element_is_the_one_the_subscript_returned(clickhouse, old, advised, element):
+    with pytest.raises(ValueError) as e:
+        parse(old)
+    assert advised in str(e.value)
     got = clickhouse.query(f"SELECT {to_clickhouse(advised)} {ONE_ROW}").result_rows
-    assert got == clickhouse.query(f"SELECT {before} {ONE_ROW}").result_rows
-    assert got and got[0][0] is not None
+    assert got == [(element,)]
+
+
+# A CLICKHOUSE text counts from 1, as written: ClickHouse's own reading of the subscript.
+# SQLGlot 30.40 sent an integer index plus 1; 30.41 sends it as written, and a form it
+# still shifted would be refused by clickhouse_problem, never sent.
+CLICKHOUSE_SUBSCRIPTS = {
+    "tags[1]": 10,
+    "tags[2]": 20,
+    "tags[-1]": 30,
+    "tags[-3]": 10,
+    "tags[1 + 1]": 20,
+    "tags[3 - 1]": 20,
+    "tags[n]": 10,
+    "tags[n + 1]": 20,
+    "splitByChar(',', s)[1]": "a",
+    "splitByChar(',', s)[2]": "b",
+    "splitByChar(',', s)[-1]": "c",
+    "splitByChar(',', s)[1 + 1]": "b",
+    "arrayMap(x -> x * 2, tags)[1]": 20,
+    "m['color']": "red",
+}
+ONE_ROW_S = "FROM (SELECT [10, 20, 30] AS tags, 1 AS n, map('color', 'red') AS m, 'a,b,c' AS s)"
+
+
+@pytest.mark.parametrize("text", CLICKHOUSE_SUBSCRIPTS)
+def test_a_subscript_in_a_clickhouse_text_counts_from_1_as_written(clickhouse, text):
+    assert clickhouse_problem(text) is None
+    sql = to_clickhouse(parse(ClickHouseText(text)))
+    got = clickhouse.query(f"SELECT {sql} {ONE_ROW_S}").result_rows
+    assert got == [(CLICKHOUSE_SUBSCRIPTS[text],)], sql
 
 
 @pytest.mark.parametrize("text", ["tags[n]", "m['color']", "tags[n + 1]"])

@@ -757,11 +757,10 @@ _SLICE = (
     "'x[a:b]' slices are not part of Ossie SQL; write arraySlice(x, offset, length), "
     "whose offset counts from 1"
 )
-# A CLICKHOUSE text with a subscript ClickHouse has no syntax for, which the server answers
-# with a syntax error.
+# What SQLGlot reads in a CLICKHOUSE text and ClickHouse has no syntax for, which the server
+# answers with a syntax error.
 _CLICKHOUSE_SLICE = (
-    "ClickHouse has no 'x[a:b]' slice; write arraySlice(x, offset, length), whose offset "
-    "counts from 1"
+    "ClickHouse has no 'a:b' slice; write arraySlice(x, offset, length), whose offset counts from 1"
 )
 _CLICKHOUSE_INDEXES = (
     "a ClickHouse subscript takes one index; write x[i][j] for element j of element i"
@@ -1102,9 +1101,9 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
                 if token.token_type == TokenType.L_BRACKET and (
                     bracket := _array_call_subscript(expression, tokens, i)
                 ):
-                    if isinstance(bracket.expressions[0], exp.Slice):
-                        return _CLICKHOUSE_SLICE
-                    return _ARRAY_CALL_SUBSCRIPT
+                    # A slice is refused from the tree, which holds it.
+                    if not isinstance(bracket.expressions[0], exp.Slice):
+                        return _ARRAY_CALL_SUBSCRIPT
         return problem
     for i, token in enumerate(tokens[1:], 1):
         before = tokens[i - 1]
@@ -1129,11 +1128,10 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     if isinstance(node, exp.Identifier) and node.this == "":
         return _EMPTY_NAME
     if clickhouse_text:
-        if isinstance(node, exp.Bracket):
-            if any(isinstance(e, exp.Slice) for e in node.expressions):
-                return _CLICKHOUSE_SLICE
-            if len(node.expressions) > 1:
-                return _CLICKHOUSE_INDEXES
+        if isinstance(node, exp.Slice):
+            return _CLICKHOUSE_SLICE
+        if isinstance(node, exp.Bracket) and len(node.expressions) > 1:
+            return _CLICKHOUSE_INDEXES
         return None
     # NOT in a list of IN, or at either end of BETWEEN, unparenthesized; the author's
     # parentheses are a Paren, SQLGlot's are looked through. A NOT around a predicate is

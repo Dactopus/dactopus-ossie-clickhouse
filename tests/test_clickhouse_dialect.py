@@ -17,7 +17,14 @@ from dactopus_ossie_clickhouse._vendor.ossie import OssieDialectExpression, Ossi
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.model import check_model
 from dactopus_ossie_clickhouse.planner import Planner, Query, unanswerable_metrics
-from dactopus_ossie_clickhouse.translate import clickhouse_problem, pick_expression, untranslatable
+from dactopus_ossie_clickhouse.translate import (
+    ClickHouseText,
+    clickhouse_problem,
+    parse,
+    pick_expression,
+    to_clickhouse,
+    untranslatable,
+)
 from tests.conftest import FakeClickHouse
 
 
@@ -258,7 +265,7 @@ ACCEPTED = [
     "status IN ('paid', 'refunded') AND amount > 0",
     "coalesce(discount, 0)",
     "lower(status)",
-    # A subscript counts from 1, as written: SQLGlot 30.41 no longer shifts an integer index.
+    # A subscript counts from 1, as written: parse() keeps SQLGlot from shifting its index.
     "tags[1]",
     "tags[-1]",
     "tags[1 + 1]",
@@ -344,3 +351,88 @@ def test_values_of_a_model_written_for_clickhouse(ex):
     shares = by_month("paid_share")
     assert shares[mar] is None
     assert {jan: shares[jan], feb: shares[feb]} == pytest.approx({jan: 1.0, feb: 20 / 250})
+
+
+# --- subscripts of a field: counted from 1 as written -----------------------------
+
+# A field of each kind, and what element 1 of it is over the two rows below, summed (the
+# largest, for the strings of splitByChar). The planner puts the field's tree in the place of
+# its name, so the generator sees the array itself where the metric's text has a column.
+ARRAY_FIELDS = {
+    "literal": (ch("[a, b]"), "sum", 30),
+    "casted": (ch("CAST(tags AS Array(Int32))"), "sum", 4),
+    "colons": (ch("tags::Array(Int32)"), "sum", 4),
+    "called": (ch("array(a, b)"), "sum", 30),
+    "split": (ch("splitByChar(',', csv)"), "max", "7"),
+    "plain": (sql("tags"), "sum", 4),
+}
+SUBSCRIPTS = {
+    "version": "0.3.0.dev0",
+    "name": "subscripts",
+    "datasets": [
+        {
+            "name": "t",
+            "source": "ossie_ch_subscript.t",
+            "primary_key": ["id"],
+            "fields": [named("id", sql("id"))]
+            + [named(name, expr) for name, (expr, _, _) in ARRAY_FIELDS.items()],
+            "metrics": [
+                named(f"first_{name}", ch(f"{agg}({name}[1])"))
+                for name, (_, agg, _) in ARRAY_FIELDS.items()
+            ],
+        }
+    ],
+    "metrics": [
+        named(f"model_first_{name}", ch(f"{agg}(t.{name}[1])"))
+        for name, (_, agg, _) in ARRAY_FIELDS.items()
+    ],
+}
+SUBSCRIPT_SETUP = [
+    "DROP DATABASE IF EXISTS ossie_ch_subscript",
+    "CREATE DATABASE ossie_ch_subscript",
+    "CREATE TABLE ossie_ch_subscript.t (id Int32, a Int32, b Int32, tags Array(Int32), "
+    "csv String) ENGINE = MergeTree ORDER BY id",
+    "INSERT INTO ossie_ch_subscript.t VALUES (1, 10, 100, [1, 2], '5,6'), "
+    "(2, 20, 200, [3, 4], '7,8')",
+]
+
+
+@pytest.fixture(scope="module")
+def subscripts(clickhouse, tmp_path_factory):
+    for stmt in SUBSCRIPT_SETUP:
+        clickhouse.command(stmt)
+    path = tmp_path_factory.mktemp("subscripts") / "m.yaml"
+    path.write_text(yaml.safe_dump(SUBSCRIPTS, sort_keys=False))
+    yield Executor(clickhouse, load_model(path))
+    clickhouse.command("DROP DATABASE ossie_ch_subscript")
+
+
+@pytest.mark.parametrize("name", ARRAY_FIELDS)
+@pytest.mark.parametrize("prefix", ["t.first_", "model_first_"], ids=["dataset", "model"])
+def test_a_subscript_of_a_field_counts_from_1(subscripts, prefix, name):
+    assert subscripts.check() == []
+    result = subscripts.execute(Query((prefix + name,)))
+    assert result.rows == [(ARRAY_FIELDS[name][2],)], result.sql
+
+
+# A subscript written directly on an array in a metric's own text.
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("sum([a, b][1])", 30),
+        ("sum([a, b][-1])", 300),
+        ("sum(CAST(tags AS Array(Int32))[1])", 4),
+        ("sum([[a, b]][1][2])", 300),
+    ],
+)
+def test_a_subscript_of_an_array_in_a_metric_counts_from_1(subscripts, text, value):
+    assert clickhouse_problem(text) is None
+    sql_ = to_clickhouse(parse(ClickHouseText(text)))
+    rows = subscripts.client.query(f"SELECT {sql_} FROM ossie_ch_subscript.t").result_rows
+    assert rows == [(value,)], sql_
+
+
+def test_a_slice_in_a_clickhouse_text_is_sent_as_written():
+    for text in ["tags[1:2]", "[1, 2, 3][1:2]"]:
+        assert clickhouse_problem(text) is None
+        assert to_clickhouse(parse(ClickHouseText(text))) == text

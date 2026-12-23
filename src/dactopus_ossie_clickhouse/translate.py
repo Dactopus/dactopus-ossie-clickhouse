@@ -1097,6 +1097,12 @@ def parse(
     for node in tree.walk():
         if problem := _tree_problem(node, isinstance(expression, ClickHouseText)):
             raise ValueError(f"{problem}: {expression!r}")
+        # A CLICKHOUSE text counts from 1, as SQLGlot's ClickHouse generator does. offset=1
+        # says so: the generator then adds nothing to the index, whatever the container is,
+        # also one that is typed only after the planner puts a field in the place of its
+        # name (a canary in tests/test_canaries.py).
+        if isinstance(node, exp.Bracket) and isinstance(expression, ClickHouseText):
+            node.set("offset", 1)
         if metric_call(node):
             if not isinstance(expression, ClickHouseText):
                 where = "question" if in_question else "field" if field else "metric"

@@ -201,13 +201,11 @@ def test_sqlglot_parses_vendor_syntax_ossie_sql_lacks(text, node, same_as):
         )
 
 
-# SQLGlot 30.41 sends a subscript as written whatever its index: 30.40 sent an index it typed
-# as an integer (1, -1, 1 + 1) plus 1, as the index of ClickHouse's arrays counts from 1 and
-# the generator's offset made up for a source that counts from 0 (tobymao/sqlglot#9531). A
-# CLICKHOUSE text with a subscript is accepted for that reason (clickhouse_problem sends
-# nothing shifted: an index a later SQLGlot offsets again is refused, with the Bracket reading
-# of _CLICKHOUSE_READINGS), and _subscript_problem advises arrayElement(x, i + 1) for Ossie
-# SQL's integer index by its own arithmetic (_integer_constant).
+# SQLGlot 30.41 sends the index of a container it cannot type as written: 30.40 sent an index
+# it typed as an integer (1, -1, 1 + 1) plus 1, as the index of ClickHouse's arrays counts from
+# 1 and the generator's offset made up for a source that counts from 0 (tobymao/sqlglot#9531).
+# _subscript_problem advises arrayElement(x, i + 1) for Ossie SQL's integer index by its own
+# arithmetic.
 SUBSCRIPT_SENT = [
     ("x[1]", "x[1]"),
     ("x[-1]", "x[-1]"),
@@ -224,6 +222,23 @@ def test_sqlglot_sends_a_subscript_as_written(text, sent):
         f"SQLGlot {sqlglot.__version__} sends {text!r} otherwise: check _subscript_problem and "
         "the Bracket reading of _CLICKHOUSE_READINGS in translate.py, and the subscript items "
         "of UPGRADING.md"
+    )
+
+
+# A container SQLGlot can type, an array literal or a cast to an Array, still has 1 added
+# to an integer index. parse() in translate.py therefore sets offset=1 on every subscript of a
+# CLICKHOUSE text, which counts from 1 already, so that the generator adds nothing.
+@pytest.mark.parametrize(
+    ("text", "sent"),
+    [
+        ("[1, 2][1]", "[1, 2][2]"),
+        ("CAST(x AS ARRAY<INT>)[1]", "CAST(x AS Array(Nullable(Int32)))[2]"),
+    ],
+)
+def test_sqlglot_offsets_the_index_of_a_container_it_types(text, sent):
+    assert sqlglot.transpile(text, write="clickhouse") == [sent], (
+        f"SQLGlot {sqlglot.__version__} sends {text!r} otherwise: check the offset=1 that "
+        "parse() in translate.py sets on a CLICKHOUSE text's subscripts"
     )
 
 

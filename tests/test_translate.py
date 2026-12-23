@@ -1590,6 +1590,32 @@ def test_a_negated_predicate_as_an_operand_is_a_chain(text):
         parse(text)
 
 
+# NOT RLIKE, NOT REGEXP and NOT SIMILAR TO are a NOT of SQLGlot's around the predicate, as
+# NOT IN is: the author wrote no NOT in the place of an operand, and each is accepted as
+# its positive form is.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x IN (a NOT RLIKE 'b')",
+        "x IN (a NOT REGEXP 'b')",
+        "x IN (a NOT SIMILAR TO 'b')",
+        "x NOT IN (a NOT RLIKE 'b', c)",
+        "x BETWEEN (a NOT RLIKE 'b') AND a NOT REGEXP 'c'",
+    ],
+)
+def test_a_negated_match_as_an_operand_is_accepted(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        parse(text, **kwargs)
+    assert clickhouse_problem(text) is None
+
+
+@pytest.mark.parametrize("text", ["x IN (a NOT RLIKE 'b')", "x IN (a NOT REGEXP 'b')"])
+def test_a_negated_match_in_a_list_is_false_where_the_text_matches(clickhouse, text):
+    # 'abc' matches 'b', so the list holds false, which the 0 of x equals.
+    rows = clickhouse.query(f"SELECT {to_clickhouse(text)} FROM (SELECT 0 AS x, 'abc' AS a)")
+    assert rows.result_rows == [(1,)]
+
+
 # SQLGlot raises an AttributeError of its own on `{:}` (a canary in test_canaries.py).
 @pytest.mark.parametrize("text", ["{:}", "x[{:}]"])
 def test_a_text_sqlglot_fails_on_is_one_that_cannot_be_parsed(text):

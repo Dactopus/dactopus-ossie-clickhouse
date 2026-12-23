@@ -284,6 +284,17 @@ class _OssieParser(Parser):
     NO_PAREN_FUNCTION_PARSERS = {
         name: parser for name, parser in Parser.NO_PAREN_FUNCTION_PARSERS.items() if name != "ANY"
     }
+    UNARY_PARSERS = {
+        **Parser.UNARY_PARSERS,
+        TokenType.NOT: lambda self: self._parse_written_not(),
+    }
+
+    def _parse_written_not(self):
+        # SQLGlot writes NOT IN, IS NOT NULL and NOT RLIKE as a NOT of its own around the
+        # predicate. parse() refuses the author's NOT in the place of an operand, so mark it.
+        node = Parser.UNARY_PARSERS[TokenType.NOT](self)
+        node.meta["written"] = True
+        return node
 
     def _parse_position(self, haystack_first: bool = False) -> exp.StrPosition:
         # POSITION(substr IN str) keeps its special syntax, which the signature check
@@ -1133,10 +1144,9 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
         if isinstance(node, exp.Bracket) and len(node.expressions) > 1:
             return _CLICKHOUSE_INDEXES
         return None
-    # NOT in a list of IN, or at either end of BETWEEN, unparenthesized; the author's
-    # parentheses are a Paren, SQLGlot's are looked through. A NOT around a predicate is
-    # how SQLGlot reads IS NOT NULL, NOT IN, NOT BETWEEN and NOT LIKE: _chain_problem
-    # refuses that operand.
+    # The author's NOT in a list of IN, or at either end of BETWEEN, unparenthesized; the
+    # author's parentheses are a Paren, SQLGlot's are looked through. A NOT around a
+    # predicate is left to _chain_problem.
     operands = []
     if isinstance(node, exp.In):
         operands = node.expressions
@@ -1145,7 +1155,7 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     for operand in operands:
         while isinstance(operand, exp.Paren) and "written" not in operand.meta:
             operand = operand.this
-        if isinstance(operand, exp.Not):
+        if isinstance(operand, exp.Not) and "written" in operand.meta:
             negated = operand.this
             while isinstance(negated, exp.Paren) and "written" not in negated.meta:
                 negated = negated.this

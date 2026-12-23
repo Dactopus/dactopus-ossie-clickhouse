@@ -776,6 +776,11 @@ _CLICKHOUSE_SLICE = (
 _CLICKHOUSE_INDEXES = (
     "a ClickHouse subscript takes one index; write x[i][j] for element j of element i"
 )
+# For Ossie SQL, and for a subscript after array(...), where x[i][j] is refused.
+_INDEXES = (
+    "a subscript takes one index; write arrayElement(arrayElement(x, i), j) for element j of "
+    "element i, with i and j counted from 1"
+)
 _TERNARY = "'a ? b : c' is not read; write if(cond, then, else), as in if(a, 1, 2)"
 # The spec's expression language has `*` only in COUNT(*) (core-spec/expression_language.md,
 # "Aggregation Functions"): not DISTINCT *, t.*, or the argument of another function.
@@ -907,6 +912,8 @@ def _subscript_problem(bracket: exp.Bracket, expression: str, clickhouse_text: b
     """The refusal of ``bracket``, a subscript, with the form to write instead."""
     if isinstance(bracket.expressions[0], exp.Slice):
         return _slice_problem(bracket.expressions[0], _SLICE)
+    if len(bracket.expressions) > 1:
+        return _INDEXES
     # Only a column is named: SQLGlot's text of another subject (F(x) for f(x)) is not the
     # one written, and a literal in it would be refused again. A placeholder such as `x`
     # would be read as a column, which the expression may have.
@@ -1120,7 +1127,7 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
                 ):
                     # A slice is refused from the tree, which holds it.
                     if not isinstance(bracket.expressions[0], exp.Slice):
-                        return _ARRAY_CALL_SUBSCRIPT
+                        return _INDEXES if len(bracket.expressions) > 1 else _ARRAY_CALL_SUBSCRIPT
         return problem
     for i, token in enumerate(tokens[1:], 1):
         before = tokens[i - 1]

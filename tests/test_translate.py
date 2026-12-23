@@ -1462,6 +1462,34 @@ def test_a_colon_deeper_in_an_array_subscript_is_no_slice(text):
     assert "'x[i]' subscripts" in str(e.value) and "slices are not" not in str(e.value)
 
 
+# A second index is not one to drop: the advice keeps both, in a form both kinds of text
+# accept.
+ONE_INDEX = "a subscript takes one index; write arrayElement(arrayElement(x, i), j)"
+
+
+@pytest.mark.parametrize(
+    "text", ["tags[1,2]", "tags[n,m]", "array(3, 4)[1,2]", "f(x)[n,1]", "m['a','b']"]
+)
+def test_two_indexes_in_ossie_sql_are_told_a_subscript_takes_one(text):
+    for kwargs in ({}, {"question": True}, {"field": True}):
+        with pytest.raises(ValueError) as e:
+            parse(text, **kwargs)
+        assert ONE_INDEX in str(e.value) and CLICKHOUSE_TEXT not in str(e.value)
+
+
+def test_two_indexes_after_array_in_a_clickhouse_text_are_told_a_subscript_takes_one():
+    problem = clickhouse_problem("array(3, 4)[1,2]")
+    assert problem is not None and ONE_INDEX in problem, problem
+
+
+def test_the_form_advised_for_two_indexes_returns_the_inner_element(clickhouse):
+    text = "arrayElement(arrayElement(tags, 2), 1)"
+    assert clickhouse_problem(text) is None
+    row = "FROM (SELECT [[10, 20], [30, 40]] AS tags)"
+    for tree in (parse(text), parse(ClickHouseText(text))):
+        assert clickhouse.query(f"SELECT {to_clickhouse(tree)} {row}").result_rows == [(30,)]
+
+
 def test_a_number_index_says_it_counts_from_0_here():
     with pytest.raises(ValueError, match="counts? from 0") as e:
         parse("tags[1]")

@@ -1,16 +1,14 @@
-"""The Layer 3 cases of apache/ossie (``compliance/wide_table``) that the spec changes of
-2026-12 touch: an empty list of filters (a24, apache/ossie#878), several filters (e27, e28),
-and the names of columns (a27, a28, e29 to e31, apache/ossie#778 and #881).
+"""The Layer 3 cases of apache/ossie (``compliance/wide_table``).
 
 Each case is a script for Ossie's ``ost`` runner with a query in the JSON representation of
 wide_table_semantics.md section 3.7. The query is read from the script and asked as the
 question it is, so the executor gets the suite's own document; the expected rows are the
 script's. ``query`` here is not a Layer 3 binding (docs/decisions/beyond-layer-3.md): it
 answers several filters, names a dataset's metric ``dataset.metric`` and takes no alias, so a
-case that asks for an error, or for an alias, is listed with what this executor does instead.
-The data and the model are the suite's own, ``retail.sql`` loaded through DuckDB and
-``retail_model.ossie.yaml``, but for the database: ``retail`` becomes ``ossie_wide_retail``,
-one of ours on the shared server.
+case that asks for an error, or for an alias, is listed with what this executor does instead,
+and a case the checkout has and this file does not fails until it is added.
+The data and the models are the suite's own, its ``.sql`` files loaded through DuckDB, but for
+the database: ``retail`` becomes ``ossie_wide_retail``, one of ours on the shared server.
 
 Needs ``OSSIE_REPO``, a checkout of apache/ossie, and a ClickHouse server.
 """
@@ -32,14 +30,76 @@ pytestmark = pytest.mark.skipif(
     "OSSIE_REPO" not in os.environ, reason="OSSIE_REPO: a checkout of apache/ossie"
 )
 
-DATABASE = "ossie_wide_retail"
 TYPES = {"INTEGER": "Int32", "VARCHAR": "String"}
+# Data -> the models over it.
+MODELS = {
+    "retail": ("retail_model", "retail_keys"),
+    "stores": ("stores_model", "stores_ambiguous_model"),
+    "history": ("history_model",),
+}
 
-# The query of a case: the argument of executeLower or executeJson, and its expected result,
+# Cases whose rows this executor returns.
+ANSWERED = """
+    a01 a02 a03 a04 a05 a06 a07 a08 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23
+    a24 a26 a27 a28 a32 a33 a34 a42 a43 a44
+""".split()
+# Cases that ask for an error, and what the planner's says.
+REFUSED = {
+    "e03": "needs at least one metric or dimension",
+    "e04": r"unknown metric 'orders\.no_such_metric'",
+    "e05": r"unknown field 'orders\.total_revenue'",
+    "e06": r"unknown metric 'orders\.amount': it is a field of orders",
+    "e08": "uses a window function",
+    "e11": "unknown metric 'amount_less_order'",  # hidden: no question can have it
+    "e13": "not joined through many-to-one relationships",
+    "e14": "unknown metric 'row_count'",  # hidden too
+    "e16": "'tickets.ticket_count' cannot be with this question's dimensions",
+    "e17": "not joined through many-to-one relationships",
+    "e18": "'returns.total_returns' cannot be with this question's dimensions and row filters",
+    "e20": r"unknown field 'customers\.no_such_field'",
+    "e21": r"unknown field 'customers\.no_such_field'",
+    "e22": "not joined through many-to-one relationships",
+    "e23": "not joined through many-to-one relationships",
+    "e24": "ambiguous join from 'store_sales' to 'date_dim'",
+    "e25": "ambiguous join from 'store_sales' to 'date_dim'",
+    "e28": r"unknown field 'customers\.no_such_field'",
+    "e31": "cannot be with this question's dimensions",
+    "e32": "not a condition",
+    # Section 8 orders the filter's path (row 16) before the ambiguous one (row 17); the
+    # planner orders no errors by that table, and names the first metric it cannot answer.
+    "e34": "'store_sales.total_sales' cannot be .*ambiguous join from 'store_sales' to 'date_dim'",
+}
+# Cases that ask for an error and are answered (docs/decisions/beyond-layer-3.md).
+BEYOND = {
+    "e07": "an aggregate in a filter is a condition on the groups",
+    "e09": "a filter over two datasets the metric's root joins",
+    "e12": "a window over the grouped rows",
+    "e15": "a metric of the one side by a field of the many side",
+    "e19": "dimensions of the one side with a filter on the many side",
+    "e26": "a metric of the one side by a field of the many side",
+    "e27": "two filters",
+    "e29": "an alias, which a question has not",
+}
+# Cases that return rows and are declined, which section 9 allows. The data has two rows of a
+# customer, the model declares no key of customers, and this executor asks for one.
+DECLINED = {
+    "a29": "'customers' declares no primary_key or unique_keys",
+    "a30": "'customers' declares no primary_key or unique_keys",
+    "a31": "'customers' declares no primary_key or unique_keys",
+}
+NOT_ASKED = {
+    "a09": "one dimension and one metric twice, told apart by aliases",
+    "a25": "two columns of one name",
+    "e01": "a key no Query has",
+    "e02": "a null for the list of filters",
+    "e30": "a metric twice: test_equal_names_are_declined_not_renamed",
+}
+
+# The queries of a case: the argument of executeLower or executeJson, and the expected result,
 # an error line, a table or the JSON binding.
 CALL = re.compile(
-    r"^execute(?:Lower|Json)\(\"retail_model\", (?P<query>\{.*?\})\);\n"
-    r"> (?P<expected>.*?)\n\n# End",
+    r"^execute(?:Lower|Json)\(\"(?P<model>\w+)\", (?P<query>\{.*?\})\);\n"
+    r"> (?P<expected>.*?)(?=\nexecute(?:Lower|Json)\(|\n\n# End)",
     re.S | re.M,
 )
 
@@ -48,19 +108,26 @@ def suite() -> Path:
     return Path(os.environ["OSSIE_REPO"]) / "compliance" / "wide_table"
 
 
-def script(case: str) -> re.Match:
+def scripts(case: str) -> list[re.Match]:
     path = next(suite().glob(f"{case}_*.ost"), None)
     if path is None:
         pytest.skip(f"this checkout of apache/ossie has no wide table case {case}")
-    found = CALL.search(path.read_text())
-    assert found, f"{path.name}: no query with its expected result"
+    text = path.read_text()
+    found = list(CALL.finditer(text))
+    assert found and len(found) == len(re.findall(r"(?m)^execute", text)), (
+        f"{path.name}: a query without its expected result"
+    )
     return found
 
 
-def question(case: str) -> Query:
+def script(case: str) -> re.Match:
+    return scripts(case)[0]
+
+
+def question(case: str, call: int = 0) -> Query:
     """The case's query document as a question. An alias is dropped: this executor takes
     none, so the columns are compared by position."""
-    doc = json.loads(script(case)["query"])
+    doc = json.loads(scripts(case)[call]["query"])
 
     def reference(entry) -> str:
         return entry if isinstance(entry, str) else entry.get("field") or entry["metric"]
@@ -97,47 +164,97 @@ def json_rows(expected: str) -> list[tuple]:
 
 
 @pytest.fixture(scope="module")
-def ex(clickhouse, tmp_path_factory):
+def executors(clickhouse, tmp_path_factory):
+    """An executor for each model of the suite, over the suite's data."""
     import duckdb
 
-    root = suite() / "retail"
     con = duckdb.connect()
-    con.execute((root / "retail.sql").read_text())
-    clickhouse.command(f"DROP DATABASE IF EXISTS {DATABASE}")
-    clickhouse.command(f"CREATE DATABASE {DATABASE}")
+    found, databases = {}, []
     try:
-        tables = con.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'retail'"
-        ).fetchall()
-        for (table,) in tables:
-            described = con.execute(f"DESCRIBE retail.{table}").fetchall()
-            columns = [
-                (name, TYPES[kind] if null == "NO" else f"Nullable({TYPES[kind]})")
-                for name, kind, null, *_ in described
-            ]
-            clickhouse.command(
-                f"CREATE TABLE {DATABASE}.{table} ({', '.join(f'{n} {t}' for n, t in columns)}) "
-                "ENGINE = MergeTree ORDER BY tuple()"
-            )
-            rows = con.execute(f"SELECT * FROM retail.{table}").fetchall()
-            if rows:
-                clickhouse.insert(
-                    table, rows, column_names=[n for n, _ in columns], database=DATABASE
+        for data, models in MODELS.items():
+            root, database = suite() / data, f"ossie_wide_{data}"
+            con.execute((root / f"{data}.sql").read_text())
+            clickhouse.command(f"DROP DATABASE IF EXISTS {database}")
+            databases.append(database)
+            clickhouse.command(f"CREATE DATABASE {database}")
+            tables = con.execute(
+                f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{data}'"
+            ).fetchall()
+            for (table,) in tables:
+                described = con.execute(f"DESCRIBE {data}.{table}").fetchall()
+                columns = [
+                    (name, TYPES[kind] if null == "NO" else f"Nullable({TYPES[kind]})")
+                    for name, kind, null, *_ in described
+                ]
+                clickhouse.command(
+                    f"CREATE TABLE {database}.{table} "
+                    f"({', '.join(f'{n} {t}' for n, t in columns)}) "
+                    "ENGINE = MergeTree ORDER BY tuple()"
                 )
-        model = tmp_path_factory.mktemp("wide") / "retail_model.ossie.yaml"
-        text = (root / "retail_model.ossie.yaml").read_text()
-        model.write_text(text.replace("source: retail.", f"source: {DATABASE}."))
-        yield Executor(clickhouse, load_model(model))
+                rows = con.execute(f"SELECT * FROM {data}.{table}").fetchall()
+                if rows:
+                    clickhouse.insert(
+                        table, rows, column_names=[n for n, _ in columns], database=database
+                    )
+            for name in models:
+                model = tmp_path_factory.mktemp("wide") / f"{name}.ossie.yaml"
+                text = (root / f"{name}.ossie.yaml").read_text()
+                model.write_text(text.replace(f"source: {data}.", f"source: {database}."))
+                found[name] = Executor(clickhouse, load_model(model))
+        yield found
     finally:
-        # Whatever failed after CREATE, the shared server does not keep the database.
+        # Whatever failed after CREATE, the shared server does not keep the databases.
         con.close()
-        clickhouse.command(f"DROP DATABASE IF EXISTS {DATABASE}")
+        for database in databases:
+            clickhouse.command(f"DROP DATABASE IF EXISTS {database}")
+
+
+@pytest.fixture(scope="module")
+def ex(executors):
+    return executors["retail_model"]
 
 
 def numbers(rows) -> list[tuple]:
     """Rows with numbers as floats, so 175.00 matches 175, sorted: row order is undefined."""
     norm = [tuple(float(v) if isinstance(v, int | float) else v for v in r) for r in rows]
     return sorted(norm, key=str)
+
+
+def test_every_case_is_listed():
+    found = {path.name.partition("_")[0] for path in suite().glob("*.ost")}
+    known = [*ANSWERED, *REFUSED, *BEYOND, *DECLINED, *NOT_ASKED]
+    assert len(known) == len(set(known)), "a case is listed twice"
+    assert not (missing := found - set(known)), f"apache/ossie added cases: {sorted(missing)}"
+    assert not (stale := set(known) - found), f"apache/ossie no longer has: {sorted(stale)}"
+
+
+@pytest.mark.parametrize("case", ANSWERED)
+def test_case(executors, case):
+    for call, found in enumerate(scripts(case)):
+        rows = executors[found["model"]].execute(question(case, call)).rows
+        expected = json_rows if '"columns"' in found["expected"] else table_rows
+        assert numbers(rows) == numbers(expected(found["expected"]))
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_refused_case(executors, case):
+    for call, found in enumerate(scripts(case)):
+        assert found["expected"].startswith("error: "), f"{case} returns rows"
+        with pytest.raises(PlanError, match=REFUSED[case]):
+            executors[found["model"]].execute(question(case, call))
+
+
+@pytest.mark.parametrize("case", DECLINED)
+def test_declined_case(executors, case):
+    with pytest.raises(PlanError, match=DECLINED[case]):
+        executors[script(case)["model"]].execute(question(case))
+
+
+@pytest.mark.parametrize("case", BEYOND)
+def test_case_answered_beyond_layer_3(executors, case):
+    for call, found in enumerate(scripts(case)):
+        assert found["expected"].startswith("error: "), f"{case} returns rows"
+        assert executors[found["model"]].execute(question(case, call)).rows
 
 
 def test_an_empty_list_of_filters_is_no_filter(ex):

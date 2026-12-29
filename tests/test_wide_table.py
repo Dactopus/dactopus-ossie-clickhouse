@@ -69,16 +69,25 @@ REFUSED = {
     # planner orders no errors by that table, and names the first metric it cannot answer.
     "e34": "'store_sales.total_sales' cannot be .*ambiguous join from 'store_sales' to 'date_dim'",
 }
-# Cases that ask for an error and are answered (docs/decisions/beyond-layer-3.md).
+# Cases that ask for an error and are answered (docs/decisions/beyond-layer-3.md), and the rows,
+# by hand from the suite's data.
 BEYOND = {
-    "e07": "an aggregate in a filter is a condition on the groups",
-    "e09": "a filter over two datasets the metric's root joins",
-    "e12": "a window over the grouped rows",
-    "e15": "a metric of the one side by a field of the many side",
-    "e19": "dimensions of the one side with a filter on the many side",
-    "e26": "a metric of the one side by a field of the many side",
-    "e27": "two filters",
-    "e29": "an alias, which a question has not",
+    # an aggregate in a filter is a condition on the groups
+    "e07": [(650,)],
+    # a filter over two datasets the metric's root joins
+    "e09": [(200,)],
+    # a window over the grouped rows
+    "e12": [(650,)],
+    # a metric of the one side by a field of the many side
+    "e15": [("O1", 1), ("O2", 1), ("O3", 1), ("O4", 1)],
+    # dimensions of the one side with a filter on the many side
+    "e19": [("EAST",), ("WEST",)],
+    # a metric of the one side by a field of the many side
+    "e26": [("V1", 1), ("V2", 1), ("V3", 1)],
+    # two filters
+    "e27": [(200,)],
+    # an alias, which a question has not
+    "e29": [("EAST", 350, 25), ("NORTH", None, 10), ("WEST", 300, None)],
 }
 # Cases that return rows and are declined, which section 9 allows. The data has two rows of a
 # customer, the model declares no key of customers, and this executor asks for one.
@@ -254,7 +263,8 @@ def test_declined_case(executors, case):
 def test_case_answered_beyond_layer_3(executors, case):
     for call, found in enumerate(scripts(case)):
         assert found["expected"].startswith("error: "), f"{case} returns rows"
-        assert executors[found["model"]].execute(question(case, call)).rows
+        rows = executors[found["model"]].execute(question(case, call)).rows
+        assert numbers(rows) == numbers(BEYOND[case])
 
 
 def test_an_empty_list_of_filters_is_no_filter(ex):

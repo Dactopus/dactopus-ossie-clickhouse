@@ -8,7 +8,9 @@ amount. The spec's filter is a boolean expression
 THEN 1 ELSE 0 END`), and `FILTER (WHERE ...)` takes a predicate
 (`expression_language.md`). A name alone is more often a condition cut
 short than a test for zero, so the filter is refused and the message says
-what to write: `orders.amount <> 0`.
+what to write: `orders.amount <> 0`. In `FILTER (WHERE ...)` ClickHouse 26.9
+refuses every type but `UInt8` itself, so there the refusal comes earlier and
+names the fix.
 
 The rule (`condition.py`) holds for a question's filter, over rows, metrics
 and the names a question gives its expressions, for the condition on a part
@@ -37,4 +39,4 @@ Accepted, because nothing says that they are not conditions:
 
 Not covered: the condition of `CASE WHEN orders.amount THEN ...`, of `IF`,
 and the argument of ClickHouse's `countIf` and `sumIf`. They are no filters,
-and ClickHouse reads a number there as it did.
+and the server's answer or error stands.

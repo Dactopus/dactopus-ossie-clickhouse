@@ -49,7 +49,8 @@ upgrade.
     `INTERVAL '7' DAY`.
 - Compare in each filter that names a number, a text or a date alone, in a
   question and in a metric's `FILTER (WHERE ...)`: write `orders.amount <> 0`,
-  not `orders.amount`, which kept the rows with an amount other than 0.
+  not `orders.amount`, which kept the rows with an amount other than 0. In a
+  `FILTER`, ClickHouse refused a number of most types.
   Declare `datatype: Boolean` on a flag that a filter names alone; one declared
   `Integer` is refused there. A field without `datatype` is judged by its
   expression and its column in ClickHouse

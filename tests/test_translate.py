@@ -936,7 +936,8 @@ READ_WITHOUT_A_WORD = {
     **dict.fromkeys(VALUE_AFTER_TYPE, "has no operator in it"),
     **dict.fromkeys(INTERVAL_VALUES, "INTERVAL takes one number and then its unit"),
     "x IS NOT NOT NULL": "IS takes one NOT",
-    "IF x IS NULL, 1, 2)": "it is not an expression",
+    "IF x IS NULL, 1, 2)": "cannot parse",
+    "comment) + (1": "cannot parse",
 }
 
 
@@ -1046,6 +1047,7 @@ def test_a_nested_low_bound_or_argument_is_parsed_once(form, monkeypatch):
     "text",
     ["NOT NULL", "x AND NOT NULL", "CASE WHEN NOT NULL THEN 1 END", "COALESCE(x, NOT NULL)",
      "x IS NOT NULL", "SUBSTRING(s FROM 2 FOR 3)", "SUBSTRING(s FOR 3)", "NOT NOT x",
+     "CAST(a AS ARRAY<ARRAY<INT>>)",
      "bitShiftRight(a, 1)", "a > 1 AND b < 2", "text = 'a'", "t.str = 'a'", "interval > 5",
      "t.interval > 5", "CASE text WHEN 'a' THEN 1 END", "TRIM(BOTH 'x' FROM s)",
      "DATE '2026-01-01'", "TIMESTAMP_NTZ '2026-01-01 00:00:00'", "d + INTERVAL '7 days'",
@@ -1929,3 +1931,26 @@ def test_a_clickhouse_text_keeps_its_syntax(text):
 )
 def test_ossie_sql_keeps_what_the_grammar_has(text):
     parse(text)
+
+
+STATEMENT_WORDS = [
+    "alter", "call", "comment", "create", "drop", "execute", "explain", "fetch", "if", "load",
+    "optimize", "prepare", "release", "rename", "savepoint", "show", "vacuum",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("word", STATEMENT_WORDS)
+@pytest.mark.parametrize("kind", [str, ClickHouseText])
+def test_a_name_that_begins_a_statement_to_sqlglot_is_a_name(word, kind):
+    assert parse(kind(word)) == exp.column(word)
+    assert parse(kind(f"{word} -- a note")) == exp.column(word)
+    for text in (f"{word} > 'a'", f"{word} * 100", f"{word} IS NULL"):
+        assert parse(kind(text)).find(exp.Column).name == word
+    for text in (word, f"{word}*100", f"{word} > 'a'"):
+        assert clickhouse_problem(text) is None
+
+
+@pytest.mark.parametrize("frame", ["RANGE 1 + 1 PRECEDING", "RANGE 0.5 + z PRECEDING"])
+def test_a_frame_of_range_is_refused_as_a_frame(frame):
+    with pytest.raises(ValueError, match="frame"):
+        to_clickhouse(f"SUM(x) OVER (ORDER BY y {frame})")

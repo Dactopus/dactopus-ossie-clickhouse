@@ -1012,7 +1012,7 @@ def _clickhouse_tail(expression: str, clickhouse_text: bool, joiner: str = ", or
     with an integer index, which counts from 1 there."""
     if not clickhouse_text or clickhouse_problem(expression) is not None:
         return ""
-    brackets = sqlglot.parse_one(expression, read=OssieSQL).find_all(exp.Bracket)
+    brackets = _parse_expression(expression, OssieSQL).find_all(exp.Bracket)
     if any(_integer_index(bracket.expressions[0]) for bracket in brackets):
         return ""
     return f"{joiner} {_CLICKHOUSE_TEXT}"
@@ -1072,7 +1072,6 @@ _TWO_NUMBERS = (
     "number, as in 10.5, or put a comma or an operator between them, as in x IN (10, .5)"
 )
 _NO_WINDOW = "OVER needs a window in parentheses; write OVER () for one window over all rows"
-_NOT_READ = "it is not an expression; write a condition as CASE WHEN a THEN b END or IF(a, b, c)"
 _NOT_OPERAND = "NOT is not an operand in Ossie SQL; parenthesize it, as in x = (NOT a)"
 _NAMED_WINDOW = (
     "a named window is not supported, as no question has a WINDOW clause to define it; "
@@ -1200,6 +1199,9 @@ _TYPE_TOKENS = {
 }
 
 
+_BEFORE_FRAME = {"ASC", "DESC", "FIRST", "LAST", "BY"}
+
+
 def _pair_problem(tokens: list[Token], i: int) -> str | None:
     """What the token ``i`` makes with those before it that SQLGlot reads as something its
     author did not write, or None."""
@@ -1207,7 +1209,11 @@ def _pair_problem(tokens: list[Token], i: int) -> str | None:
     first = tokens[i - 2] if i > 1 else None
     if first is not None and first.token_type == TokenType.DOT:
         return None  # t.interval is a column
-    if before.token_type == token.token_type and token.token_type in (TokenType.GT, TokenType.LT):
+    if (
+        before.token_type == token.token_type
+        and token.token_type in (TokenType.GT, TokenType.LT)
+        and not _in_type_brackets(tokens, i)
+    ):
         return _SHIFT
     if (
         first is not None
@@ -1224,17 +1230,31 @@ def _pair_problem(tokens: list[Token], i: int) -> str | None:
         first is not None
         and first.token_type == TokenType.INTERVAL
         and before.token_type in (TokenType.STRING, TokenType.NUMBER, TokenType.VAR)
+        and before.text.upper() != "GROUPS"  # a frame, ORDER BY interval GROUPS 7 PRECEDING
         and (i < 3 or tokens[i - 3].token_type != TokenType.DOT)
     ):
         return _INTERVAL
-    # `str 'a%'` is read as a cast of 'a%' to a string. RANGE is a type to SQLGlot.
-    after = tokens[i + 1].text.upper() if i + 1 < len(tokens) else ""
-    if after not in ("PRECEDING", "FOLLOWING") and (
-        before.token_type in _TYPE_TOKENS
-        or (token.token_type == TokenType.NUMBER and before.token_type in _DATE_TOKENS)
+    # RANGE is a type to SQLGlot, and begins a frame after an operand or its order.
+    if (
+        before.token_type == TokenType.RANGE
+        and first is not None
+        and (first.token_type in _OPERAND_ENDS or first.text.upper() in _BEFORE_FRAME)
+    ):
+        return None
+    # `str 'a%'` is read as a cast of 'a%' to a string.
+    if before.token_type in _TYPE_TOKENS or (
+        token.token_type == TokenType.NUMBER and before.token_type in _DATE_TOKENS
     ):
         return _type_before_value(before.text, token)
     return None
+
+
+def _in_type_brackets(tokens: list[Token], i: int) -> bool:
+    """Whether an angle bracket of a type, as in ARRAY<ARRAY<INT>>, is open before token i."""
+    return any(
+        token.token_type == TokenType.LT and before.token_type in Parser.NESTED_TYPE_TOKENS
+        for before, token in zip(tokens[:i], tokens[1:i], strict=False)
+    )
 
 
 def _type_before_value(word: str, token: Token) -> str:
@@ -1355,8 +1375,6 @@ def _type_argument_problem(param: exp.DataTypeParam) -> str | None:
 
 def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     """What ``node`` is that the spec's grammar has no rule for and SQLGlot reads anyway."""
-    if isinstance(node, exp.Command):
-        return _NOT_READ
     if isinstance(node, exp.Window) and node.args.get("alias"):
         return _NAMED_WINDOW
     # `OVER` with nothing after it: SQLGlot's node has the keys of a window only when it read
@@ -1430,6 +1448,29 @@ def _vendor_syntax(
     return None
 
 
+def _parse_expression(expression: str, dialect: type[OssieSQL] | str) -> exp.Expression:
+    """The tree of ``expression``. SQLGlot reads a text that starts with a word such as
+    comment, load, drop or if as a statement, which it keeps as text. The word is a name in
+    the spec's grammar, so the text is read again with the word quoted, or, where it calls a
+    function, in parentheses."""
+    tree = sqlglot.parse_one(expression, read=dialect)
+    if not isinstance(tree, exp.Command):
+        return tree
+    word, *rest = OssieSQL().tokenize(expression)
+    if rest and rest[0].token_type == TokenType.L_PAREN:
+        wrapped = sqlglot.parse_one(f"({expression}\n)", read=dialect)
+        if not isinstance(wrapped, exp.Paren):  # `call(x)) + (1`
+            raise sqlglot.errors.ParseError("Invalid expression / Unexpected token")
+        return wrapped.this.pop()
+    head, tail = expression[: word.start], expression[word.end + 1 :]
+    tree = sqlglot.parse_one(f'{head}"{word.text}"{tail}', read=dialect)
+    for name in tree.find_all(exp.Identifier):
+        if name.this == word.text:
+            name.set("quoted", False)  # as written
+            break
+    return tree
+
+
 def parse(
     expression: str, question: bool = False, named: bool = False, field: bool = False
 ) -> exp.Expression:
@@ -1439,7 +1480,7 @@ def parse(
     the text names the model's metrics, and ``field`` that it is a field's: they change
     the advice a call of METRIC gets."""
     try:
-        tree = sqlglot.parse_one(expression, read=QuestionSQL if question else OssieSQL)
+        tree = _parse_expression(expression, QuestionSQL if question else OssieSQL)
     except sqlglot.errors.SqlglotError as e:
         raise ValueError(f"cannot parse {expression!r}: {str(e).splitlines()[0]}") from e
     except AttributeError as e:  # SQLGlot's own, on `{:}` (a canary in tests/test_canaries.py)
@@ -2136,8 +2177,8 @@ def clickhouse_problem(text: str) -> str | None:
         # parse() reads every text as Ossie SQL and names what it refuses.
         return f"written for ClickHouse, read as Ossie SQL: {str(e).removesuffix(f': {text!r}')}"
     try:
-        written = sqlglot.parse_one(text, read="clickhouse")
-        ours = sqlglot.parse_one(sent, read="clickhouse")
+        written = _parse_expression(text, "clickhouse")
+        ours = _parse_expression(sent, "clickhouse")
     except sqlglot.errors.SqlglotError as e:
         return f"written for ClickHouse, but not ClickHouse SQL: {str(e).splitlines()[0]}"
     written = _canonical(written)

@@ -484,6 +484,12 @@ def test_sqlglot_completes_a_malformed_expression(text, completed, rule):
     )
 
 
+def test_sqlglot_reads_a_name_as_a_statement():
+    assert isinstance(sqlglot.parse_one("comment"), exp.Command), (
+        "check whether _parse_expression in translate.py is still needed"
+    )
+
+
 def test_ossie_refuses_a_repeated_name_without_the_other_problems():
     dataset = {"name": "d", "source": "s.t"}
     with pytest.raises(ValidationError) as raised:

@@ -1,8 +1,8 @@
 """Whether an expression that stands for a condition is one.
 
 The spec's filter is a boolean expression (wide_table_semantics.md, section 3.4) and FILTER
-(WHERE ...) takes a predicate (expression_language.md). ClickHouse takes a number for either,
-non-zero for true, so `orders.amount` alone filtered the rows with an amount
+(WHERE ...) takes a predicate (expression_language.md). ClickHouse takes a number in WHERE and
+HAVING, non-zero for true, so `orders.amount` alone filtered the rows with an amount
 (docs/decisions/filter-is-a-condition.md).
 """
 
@@ -16,6 +16,7 @@ from sqlglot import exp
 from dactopus_ossie_clickhouse._vendor.ossie import OssieDataType
 
 NUMBER, TEXT, TIME = "a number", "text", "a date or time"
+CLOCK, SPAN = "a time of day", "an interval"
 
 _DATATYPES = {
     OssieDataType.STRING: TEXT,
@@ -23,7 +24,7 @@ _DATATYPES = {
     OssieDataType.DECIMAL: NUMBER,
     OssieDataType.FLOAT: NUMBER,
     OssieDataType.DATE: TIME,
-    OssieDataType.TIME: TIME,
+    OssieDataType.TIME: CLOCK,
     OssieDataType.DATE_TIME: TIME,
     OssieDataType.DATE_TIME_TZ: TIME,
 }
@@ -32,11 +33,13 @@ _DATATYPES = {
 _COLUMN_TYPES = [
     (re.compile(r"U?Int(16|32|64|128|256)|Float(32|64)|BFloat16|Decimal(32|64|128|256)?"), NUMBER),
     (re.compile(r"String|FixedString"), TEXT),
-    (re.compile(r"Date(32|Time|Time64)?|Time(64)?"), TIME),
+    (re.compile(r"Date(32|Time|Time64)?"), TIME),
+    (re.compile(r"Time(64)?"), CLOCK),
 ]
 _CASTS = [
     (exp.DataType.TEXT_TYPES, TEXT),
-    (exp.DataType.TEMPORAL_TYPES | {exp.DType.TIME}, TIME),
+    ({exp.DType.TIME, exp.DType.TIMETZ}, CLOCK),
+    (exp.DataType.TEMPORAL_TYPES, TIME),
     (exp.DataType.NUMERIC_TYPES - {exp.DType.TINYINT, exp.DType.UTINYINT, exp.DType.BIT}, NUMBER),
 ]
 # The functions of the spec with one type of result, whatever their arguments.
@@ -55,10 +58,9 @@ _RESULTS = {
         exp.Concat, exp.Lower, exp.Upper, exp.Trim, exp.Left, exp.Right, exp.Substring,
         exp.Replace, exp.SplitPart, exp.RegexpExtract, exp.RegexpReplace, exp.ToChar, exp.DPipe,
     ),
-    TIME: (
-        exp.CurrentDate, exp.CurrentTime, exp.CurrentTimestamp, exp.DateTrunc, exp.DateAdd,
-        exp.Interval,
-    ),
+    TIME: (exp.CurrentDate, exp.CurrentTimestamp, exp.DateTrunc, exp.DateAdd),
+    CLOCK: (exp.CurrentTime,),
+    SPAN: (exp.Interval,),
 }  # fmt: skip
 # The same of those SQLGlot has no node for.
 _NAMED_RESULTS = {
@@ -106,15 +108,33 @@ def value_kind(node: exp.Expression, of_column: Callable[[exp.Column], str | Non
     if isinstance(node, exp.Cast):  # TRY_CAST too
         return next((kind for types, kind in _CASTS if node.to.this in types), None)
     if isinstance(node, exp.Add | exp.Sub):
-        sides = [value_kind(side, of_column) for side in (node.this, node.expression)]
-        return TIME if TIME in sides else NUMBER
+        return _sum_kind(node, of_column)
     if (branches := _branches(node)) is not None:
         # One branch that is a condition, or may be, says what the author means.
         kinds = [value_kind(b, of_column) for b in branches if not isinstance(b, exp.Null)]
         return kinds[0] if kinds and all(kinds) else None
     if isinstance(node, exp.Anonymous):
+        if node.name.upper() == "AGG":  # AGG(dataset.metric), a metric's name
+            return of_column(node.expressions[0])
         return _NAMED_RESULTS.get(node.name.upper())
     return next((kind for kind, nodes in _RESULTS.items() if isinstance(node, nodes)), None)
+
+
+def _sum_kind(node: exp.Add | exp.Sub, of_column: Callable[[exp.Column], str | None]) -> str | None:
+    steps = []
+    while isinstance(node, exp.Add | exp.Sub):  # a loop: a sum may have a thousand terms
+        steps.append((isinstance(node, exp.Sub), node.expression))
+        node = node.this
+    kind = value_kind(node, of_column)
+    for subtracted, term in reversed(steps):
+        sides = {kind, value_kind(term, of_column)}
+        if subtracted and sides <= {TIME, CLOCK}:
+            kind = NUMBER  # the difference of two dates
+        elif sides == {None, SPAN}:
+            kind = TIME
+        else:
+            kind = next((k for k in (TIME, CLOCK, SPAN) if k in sides), NUMBER)
+    return kind
 
 
 def _branches(node: exp.Expression) -> list[exp.Expression] | None:
@@ -135,25 +155,40 @@ def _branches(node: exp.Expression) -> list[exp.Expression] | None:
 
 
 def condition_problem(
-    node: exp.Expression, of_column: Callable[[exp.Column], str | None]
+    node: exp.Expression, expression: str, of_column: Callable[[exp.Column], str | None]
 ) -> str | None:
-    """Why ``node`` is not a condition, with what to write, or None. Each side of AND and OR,
-    and what NOT negates, is a condition of its own."""
-    inner = node.unnest()
-    if isinstance(inner, exp.And | exp.Or):
-        return condition_problem(inner.this, of_column) or condition_problem(
-            inner.expression, of_column
-        )
-    if isinstance(inner, exp.Not):
-        return condition_problem(inner.this, of_column)
-    kind = value_kind(inner, of_column)
-    if kind is None:
-        return None
-    text = inner.sql()  # as the author wrote the names
-    shown = f"({text})" if isinstance(inner, exp.Binary) else text
+    """Why ``node``, a condition written in ``expression``, is none, with what to write, or
+    None. Each side of AND and OR, and what NOT negates, is a condition of its own."""
+    pending = [node]  # a stack: a filter may join a thousand terms
+    while pending:
+        inner = pending.pop().unnest()
+        if isinstance(inner, exp.And | exp.Or):
+            pending += [inner.expression, inner.this]
+        elif isinstance(inner, exp.Not):
+            pending.append(inner.this)
+        elif kind := value_kind(inner, of_column):
+            return _refusal(inner, kind, expression)
+    return None
+
+
+def _refusal(node: exp.Expression, kind: str, expression: str) -> str:
+    # SQLGlot prints a function under its own name (POSITION as STR_POSITION), so its text is
+    # shown only where the author wrote the same; a whole filter is shown as it is written.
+    text = node.sql()
+    if node.root().unnest() is node:
+        text, subject = expression, repr(expression)
+    elif _plain(text) in _plain(expression):
+        subject = f"{text} in {expression!r}"
+    else:
+        return f"a condition in {expression!r} is {kind}; compare it with a value"
+    shown = f"({text})" if isinstance(node, exp.Binary) else text
     write = {
-        NUMBER: f"{shown} <> 0",
-        TEXT: f"{shown} = 'value'",
-        TIME: f"{shown} >= DATE '2026-01-31'",
-    }[kind]
-    return f"{text} is {kind}, not a condition; compare it, as in {write}"
+        NUMBER: f", as in {shown} <> 0",
+        TEXT: f", as in {shown} = 'value'",
+        TIME: f", as in {shown} >= DATE '2026-01-31'",
+    }.get(kind, " with a value")
+    return f"{subject} is {kind}, not a condition; compare it{write}"
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\s", "", text).upper()

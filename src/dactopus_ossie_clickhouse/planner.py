@@ -1072,29 +1072,35 @@ class Planner:
 
         inlined = tree.transform(inline)  # names first: an unknown one has its own error
         if parsed is None:
-            self._conditions(tree, metrics, scope)
+            # A window in a filter is refused as one by the caller.
+            whole = metrics and inlined.find(exp.Window) is None
+            self._conditions(tree, expression, metrics, whole, scope)
         return inlined
 
     def _conditions(
         self,
         tree: exp.Expression,
+        expression: str,
         metrics: bool,
+        whole: bool,
         scope: OssieDataset | None = None,
-        whole: bool | None = None,
     ) -> None:
         """Refuse a filter, or the condition of a FILTER, that is known to be no condition
         (condition.py). ``whole``: ``tree`` is a condition itself, as a question's filter is."""
         found = [f.expression.this for f in tree.find_all(exp.Filter)]
-        if metrics if whole is None else whole:
+        if whole:
             found.append(tree)
         for condition in found:
-            if problem := condition_problem(condition, lambda c: self._kind(c, metrics, scope)):
+            if problem := condition_problem(
+                condition, expression, lambda c: self._kind(c, metrics, scope)
+            ):
                 raise PlanError(problem)
 
     def _kind(self, column: exp.Column, metrics: bool, scope: OssieDataset | None) -> str | None:
         """What the metric, field or source column that ``column`` names is (value_kind): its
         declared type, else that of its expression, down to the server's type of a column."""
-        if metrics and (m := self._named_metric(column)):
+        # AGG(dataset.metric) names a metric wherever it stands.
+        if (metrics or agg_call(column.parent)) and (m := self._named_metric(column)):
             if m.datatype:
                 return datatype_kind(m.datatype)
             home = self._scopes.get(m.name.upper())
@@ -1883,7 +1889,7 @@ class Planner:
         self._time_strings(cond, metrics=False)
         read: set[str] = set()
         resolved = self.resolve(shown, read, parsed=cond)
-        self._conditions(cond, metrics=False, whole=True)
+        self._conditions(cond, item, metrics=False, whole=True)
         cond = rewrite_tree(resolved, self._zone)
         homes = {self.dataset(t).name for _, args, _ in _aggregate_reads(tree) for t in args if t}
         for home in sorted(homes):

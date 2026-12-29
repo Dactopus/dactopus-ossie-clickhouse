@@ -724,9 +724,9 @@ def _objects(data, key: str) -> list:
 
 
 def _name(data) -> str | None:
-    """The `name` of a mapping, None unless it is a string."""
+    """The `name` of a mapping, None unless it is a string with a character in it."""
     name = data.get("name") if isinstance(data, Mapping) else None
-    return name if isinstance(name, str) else None
+    return name if isinstance(name, str) and name else None
 
 
 def _dataset_names(data) -> list:

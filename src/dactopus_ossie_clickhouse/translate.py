@@ -19,6 +19,7 @@ import sqlglot
 import sqlglot.errors
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
+from sqlglot.helper import seq_get
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.parser import Parser
 from sqlglot.tokens import Token, TokenType
@@ -312,19 +313,26 @@ class _OssieParser(Parser):
 
     # SQLGlot takes a missing word or key as written in the next three, and the SQL sent has
     # it: `x BETWEEN 1 5` as BETWEEN 1 AND 5 (compliance/expressions/invalid.txt). ClickHouse
-    # answers each with a syntax error, so a CLICKHOUSE text is refused for them too.
+    # answers a missing word or key with a syntax error, so a CLICKHOUSE text is refused too.
 
     def _parse_between(self, this):
-        index = self._index
-        if not self._match_text_seq("SYMMETRIC"):
-            self._match_text_seq("ASYMMETRIC")
-        if self._parse_range_rhs() and self._curr and self._curr.token_type != TokenType.AND:
+        # SQLGlot's own, but for the AND it only looks for. Its bounds are operands, so a
+        # comparison as the low bound, which ClickHouse takes, stops before its operator.
+        if isinstance(this, (exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ)):
+            this = exp.Paren(this=this)
+        symmetric = None
+        if self._match_text_seq("SYMMETRIC"):
+            symmetric = True
+        elif self._match_text_seq("ASYMMETRIC"):
+            symmetric = False
+        low = self._parse_range_rhs()
+        if not self._match(TokenType.AND) and low and self._curr:
             self.raise_error(
                 "expected AND between the bounds of BETWEEN, as in x BETWEEN 1 AND 5; "
                 "parenthesize a bound that is a comparison"
             )
-        self._retreat(index)
-        return super()._parse_between(this)
+        high = self._parse_range_rhs()
+        return self.expression(exp.Between(this=this, low=low, high=high, symmetric=symmetric))
 
     def _parse_where(self, skip_where_token: bool = False):
         # The caller has read the WHERE of FILTER (WHERE ...), if there was one.
@@ -345,14 +353,18 @@ class _OssieParser(Parser):
     def _parse_position(self, haystack_first: bool = False) -> exp.StrPosition:
         # POSITION(substr IN str) keeps its special syntax, which the signature check
         # skips; SQLGlot keeps three arguments of POSITION(a, b, c, d) and drops the rest.
-        index = self._index
-        if len(args := self._parse_csv(self._parse_bitwise)) > 3:
+        args = self._parse_csv(self._parse_bitwise)
+        if len(args) > 3:
             self.raise_error(
                 "expected POSITION(substr IN str) or POSITION(substr, str[, start]), "
                 f"got {len(args)} argument(s)"
             )
-        self._retreat(index)
-        return super()._parse_position(haystack_first)
+        if self._match(TokenType.IN):
+            substr, string, start = seq_get(args, 0), self._parse_bitwise(), None
+        else:
+            first, second, start = (seq_get(args, i) for i in range(3))
+            substr, string = (second, first) if haystack_first else (first, second)
+        return self.expression(exp.StrPosition(this=string, substr=substr, position=start))
 
     def _parse_paren(self):
         # SQLGlot also puts a Paren of its own around an operand it reorders, as in
@@ -1033,8 +1045,17 @@ _NO_THEN = (
     "CASE x WHEN 1 THEN 2 END"
 )
 _TYPE_ARGUMENT = (
-    "a type takes plain numbers separated by commas; write CAST(x AS DECIMAL(10, 2)) for 10 "
-    "digits, 2 of them after the point"
+    "an argument of a type has two values, or two numbers in one; put a comma between them, as "
+    "in CAST(x AS DECIMAL(10, 2))"
+)
+_NAMED_ELEMENT = (
+    "a type with named elements, such as Tuple(a Int32), is not read; leave the names out, or "
+    "make the value a column of the table or view"
+)
+_NO_IS = "NULL after NOT needs IS; write x IS NOT NULL"
+_NO_BOUND = (
+    "FROM or FOR of SUBSTRING needs a number after it; write SUBSTRING(s FROM 2 FOR 3), or "
+    "SUBSTRING(s, 2, 3)"
 )
 _TWO_STRINGS = (
     "two strings side by side need a comma or an operator between them; write "
@@ -1152,6 +1173,13 @@ def _frame_token_problem(expression: str, tokens: list[Token]) -> str | None:
     return None
 
 
+# What an operand can end with; a keyword that is also a name is left out.
+_OPERAND_ENDS = {
+    TokenType.VAR, TokenType.IDENTIFIER, TokenType.NUMBER, TokenType.STRING,
+    TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.END,
+}  # fmt: skip
+
+
 def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
     """What ``expression`` has in its tokens that the spec's grammar has no rule for and
     SQLGlot reads anyway, or None. A CLICKHOUSE text keeps NOT for an operand, as ClickHouse
@@ -1183,6 +1211,25 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
         # SQLGlot reads the two as CONCAT('a', 'b'), so x IN ('a' 'b') would look for 'ab'.
         if before.token_type == token.token_type == TokenType.STRING:
             return _TWO_STRINGS
+        # SQLGlot reads `x NOT NULL` as x IS NOT NULL. NOT NULL after no operand is a NOT.
+        if (
+            i > 1
+            and before.token_type == TokenType.NOT
+            and token.token_type == TokenType.NULL
+            and tokens[i - 2].token_type in _OPERAND_ENDS
+        ):
+            return _NO_IS
+        # And `SUBSTRING(s FROM FOR 2)` as SUBSTRING(s, 1, 2), dropping what has no number.
+        if (
+            not name
+            and before.token_type in (TokenType.FROM, TokenType.FOR)
+            and token.token_type
+            in (
+                TokenType.FOR,
+                TokenType.R_PAREN,
+            )
+        ):
+            return _NO_BOUND
     # Neither word is a name or a function to SQLGlot, except after a dot (t.then), so each
     # WHEN has its THEN when there are as many of both.
     words = [
@@ -1228,13 +1275,15 @@ def _two_numbers(node: exp.Expression) -> bool:
     return isinstance(node, exp.Literal) and node.is_number and node.this.count(".") > 1
 
 
-def _type_argument_problem(param: exp.DataTypeParam) -> bool:
-    """Whether an argument of a type is more than one number, string or word: SQLGlot also
-    reads `DECIMAL(10 2, 1)`, with 2 as a unit of 10, which it drops."""
+def _type_argument_problem(param: exp.DataTypeParam) -> str | None:
+    """What is wrong with an argument of a type that is more than one number, string or word:
+    SQLGlot also reads `DECIMAL(10 2, 1)`, with 2 as a unit of 10, which it drops."""
     value = param.this
-    return bool(
-        param.args.get("expression") or isinstance(value, exp.Column) or _two_numbers(value)
-    )
+    if param.args.get("expression") and isinstance(value, exp.Var):
+        return _NAMED_ELEMENT
+    if param.args.get("expression") or isinstance(value, exp.Column) or _two_numbers(value):
+        return _TYPE_ARGUMENT
+    return None
 
 
 def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
@@ -1247,8 +1296,8 @@ def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
         return _NO_WINDOW
     if isinstance(node, exp.Identifier) and node.this == "":
         return _EMPTY_NAME
-    if isinstance(node, exp.DataTypeParam) and _type_argument_problem(node):
-        return _TYPE_ARGUMENT
+    if isinstance(node, exp.DataTypeParam) and (problem := _type_argument_problem(node)):
+        return problem
     if _two_numbers(node):
         return _TWO_NUMBERS
     if clickhouse_text:

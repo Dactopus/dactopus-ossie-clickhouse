@@ -17,6 +17,7 @@ A commit is given in full: GitHub fetches no abbreviated one.
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import subprocess
 import sys
@@ -31,15 +32,11 @@ TARGET = VENDOR / "ossie"
 PIN = VENDOR / "vendor.txt"
 SHOWN = TARGET.relative_to(ROOT)
 # Upstream's packages next to the modules that the executor does not read, and that the
-# modules do not import (_SKIPPED_IMPORT checks): `ontology` needs `ply`.
+# modules do not import (skipped_imports checks): `ontology` needs `ply`.
 SKIPPED = frozenset({"ontology"})
 
 _SELF_IMPORT = re.compile(r"^(\s*)from ossie(?:\.(\w+))? import ", re.MULTILINE)
 _LEFT = re.compile(r"^\s*(?:import ossie\b|from ossie\b)", re.MULTILINE)
-_SKIPPED_IMPORT = re.compile(
-    r"^\s*from (?:ossie)?\.?(?:\s+import\s.*)?\b({})\b".format("|".join(sorted(SKIPPED))),
-    re.MULTILINE,
-)
 
 
 def fetch(ref: str, into: Path) -> str:
@@ -59,9 +56,20 @@ def fetch(ref: str, into: Path) -> str:
     return git("rev-parse", "FETCH_HEAD")
 
 
+def skipped_imports(source: str) -> set[str]:
+    """The packages of SKIPPED that a module imports, in any form of the statement."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            names |= {f"{node.module or ''}.{alias.name}" for alias in node.names}
+        elif isinstance(node, ast.Import):
+            names |= {alias.name for alias in node.names}
+    return {part for name in names for part in name.removeprefix("ossie").split(".")[:2]} & SKIPPED
+
+
 def relative(source: str, name: str) -> str:
-    if skipped := _SKIPPED_IMPORT.search(source):
-        raise SystemExit(f"{name} imports {skipped[1]!r}, which this script does not copy")
+    if skipped := skipped_imports(source):
+        raise SystemExit(f"{name} imports {sorted(skipped)}, which this script does not copy")
     out = _SELF_IMPORT.sub(lambda m: f"{m[1]}from .{m[2] or ''} import ", source)
     if _LEFT.search(out):
         raise SystemExit(f"{name}: an import of ossie this script cannot make relative")

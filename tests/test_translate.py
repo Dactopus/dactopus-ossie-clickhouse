@@ -10,6 +10,7 @@ from dactopus_ossie_clickhouse.translate import (
     _CATALOG,
     _SIGNATURES,
     ClickHouseText,
+    OssieSQL,
     _OssieParser,
     clickhouse_problem,
     convert_format,
@@ -901,7 +902,7 @@ READ_WITHOUT_A_WORD = {
     **dict.fromkeys(NO_WHERE, "expected WHERE in FILTER"),
     **dict.fromkeys(NO_KEY, "PARTITION BY needs a key"),
     **{text: rf"expected \) to close {name}\(" for text, name in NOT_CLOSED.items()},
-    **dict.fromkeys(TYPE_ARGUMENT, "a type takes plain numbers"),
+    **dict.fromkeys(TYPE_ARGUMENT, "an argument of a type has two values"),
     **dict.fromkeys(TWO_STRINGS, "two strings side by side"),
     **dict.fromkeys(TWO_NUMBERS, "two numbers side by side"),
     "COUNT(*) OVER": "OVER needs a window in parentheses",
@@ -911,6 +912,11 @@ READ_WITHOUT_A_WORD = {
     **dict.fromkeys(MISSING_BOUND, "a window frame needs a bound at each end"),
     **dict.fromkeys(NAMED_WINDOW, "a named window is not supported"),
     '""': "an empty name",
+    "x NOT NULL": "write x IS NOT NULL",
+    "(x + 1) NOT NULL AND y": "write x IS NOT NULL",
+    "SUBSTRING(s FROM FOR 2)": "FROM or FOR of SUBSTRING needs a number",
+    "SUBSTRING(s FOR)": "FROM or FOR of SUBSTRING needs a number",
+    "CAST(x AS Tuple(a Int32, b String))": "a type with named elements",
 }
 
 
@@ -992,6 +998,36 @@ def test_not_as_an_operand_is_refused_in_ossie_sql_and_read_in_a_clickhouse_text
         with pytest.raises(ValueError, match="parenthesize it"):
             parse(text, **kwargs)
     parse(ClickHouseText(text))
+
+
+@pytest.mark.parametrize(
+    "form", ["(x BETWEEN {} AND 5)", "CASE WHEN x BETWEEN {} AND 5 THEN 1 END", "POSITION({}, s)"]
+)
+def test_a_nested_low_bound_or_argument_is_parsed_once(form, monkeypatch):
+    # Parsed twice at each level, 14 levels would read the innermost x 16384 times.
+    reads = 0
+    parse_bitwise = _OssieParser._parse_bitwise
+
+    def counted(self):
+        nonlocal reads
+        reads += 1
+        return parse_bitwise(self)
+
+    monkeypatch.setattr(_OssieParser, "_parse_bitwise", counted)
+    text = "x"
+    for _ in range(14):
+        text = form.format(text)
+    sqlglot.parse_one(text, read=OssieSQL)
+    assert reads < 1000
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["NOT NULL", "x AND NOT NULL", "CASE WHEN NOT NULL THEN 1 END", "COALESCE(x, NOT NULL)",
+     "x IS NOT NULL", "SUBSTRING(s FROM 2 FOR 3)", "SUBSTRING(s FOR 3)", "SUBSTRING(t.from)"],
+)  # fmt: skip
+def test_the_words_of_the_forms_refused_are_read_where_they_belong(text):
+    parse(text)
 
 
 BETWEEN_FRAME = "ROWS BETWEEN 1 PRECEDING AND CURRENT ROW"

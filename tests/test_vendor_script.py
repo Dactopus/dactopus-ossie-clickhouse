@@ -17,7 +17,7 @@ def checkout(tmp_path):
     (package / "ontology").mkdir(parents=True)
     (package / "ontology" / "__init__.py").write_text("import ply\n")
     (package / "__init__.py").write_text("from ossie.models import A\n")
-    (package / "models.py").write_text('"""Read apart\nfrom the ontology."""\nA = 1\n')
+    (package / "models.py").write_text('"""Read apart\nfrom ontology files."""\nA = 1\n')
     for name in ("LICENSE", "NOTICE"):
         (tmp_path / name).write_text(name)
     return tmp_path
@@ -43,10 +43,12 @@ def test_another_folder_stops_the_copy(checkout):
         "from ossie import ontology",
         "from .ontology import B",
         "from . import ontology",
-        "    from ossie.ontology import B",
+        "if True:\n    from ossie.ontology import B",
+        "from ossie import (\n    models,\n    ontology,\n)",
+        "import ossie.ontology",
     ],
 )
 def test_a_module_that_imports_the_ontology_stops_the_copy(checkout, line):
     (checkout / vendor_ossie.PACKAGE / "models.py").write_text(f"{line}\n")
-    with pytest.raises(SystemExit, match="models.py imports 'ontology'"):
+    with pytest.raises(SystemExit, match=r"models.py imports \['ontology'\]"):
         vendor_ossie.copy(checkout)

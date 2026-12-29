@@ -29,12 +29,15 @@ upgrade.
     `OVER` with nothing after it was sent so too.
   - `CAST`, `TRY_CAST`, `EXTRACT`, `TRIM`, `SUBSTRING` or `POSITION` without
     its closing parenthesis: `CAST(x AS INT`.
-  - An argument of a type that is not one number: `DECIMAL(10 2, 1)`, sent as
+  - Two values in one argument of a type: `DECIMAL(10 2, 1)`, sent as
     `Decimal(10, 1)`, and `DECIMAL(10 .2)`. Write `DECIMAL(10, 2)`.
   - Two strings side by side, sent as one: `x IN ('a' 'b')` looked for `'ab'`.
     Write `x IN ('a', 'b')`, or `'a' || 'b'` for one string.
   - Two numbers side by side, `x + 10 .5`, sent as `10.5`: write one number, or
     the operator or comma between them.
+  - `x NOT NULL`: write `x IS NOT NULL`.
+  - `FROM` or `FOR` of `SUBSTRING` with nothing after it,
+    `SUBSTRING(s FROM FOR 2)`: write `SUBSTRING(s FROM 1 FOR 2)`.
 - Give each dataset, relationship, metric and field its own name in an
   `OssieSemanticModel` or `OssieDataset` built in Python: a name written twice
   in one list, or a dataset's metric named as its field, now raises pydantic's

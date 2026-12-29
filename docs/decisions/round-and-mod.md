@@ -28,6 +28,13 @@ which the `Float64` rule for `/` leaves alone. Results:
 | `Float64` | `Float64`; a tie in binary is best effort: `ROUND(2.675, 2)` is 2.68, as `2.675 * 100` is 267.5 in `Float64` |
 | an integer | `Int64` for `d = 0`, else `Float64`, exact below 2^53 |
 
+A decimal literal is a `Float64` in ClickHouse, so a tie of one is best
+effort too: `ROUND(1.005, 2)` is 1 and `ROUND(0.285, 2)` is 0.28, where the
+spec's literals are exact and give 1.01 and 0.29 (apache/ossie's
+`compliance/query/round_fallback.ost`; measured on 26.9.27.3). The same
+values in a `Decimal` column, or as `CAST('1.005' AS DECIMAL(4, 3))`, round
+exactly. `tests/test_compliance.py` checks both.
+
 The spec writes the factor as an exact literal. A `d` that is not a
 whole number literal, a column for one, keeps ClickHouse's `round`,
 which takes a column there: right for integers and `Decimal`, and a

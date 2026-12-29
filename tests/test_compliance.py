@@ -35,8 +35,13 @@ from sqlglot.tokens import TokenType
 
 from dactopus_ossie_clickhouse.executor import Executor
 from dactopus_ossie_clickhouse.model import load_model
-from dactopus_ossie_clickhouse.planner import PlanError, Query
-from dactopus_ossie_clickhouse.translate import OssieSQL, parse, rewrite_tree
+from dactopus_ossie_clickhouse.planner import PlanError, Query, _settings
+from dactopus_ossie_clickhouse.translate import (
+    OssieSQL,
+    parse,
+    rewrite_tree,
+    to_clickhouse,
+)
 
 pytestmark = pytest.mark.skipif(
     "OSSIE_REPO" not in os.environ, reason="OSSIE_REPO: a checkout of apache/ossie"
@@ -201,6 +206,15 @@ NOT_ASKED = {
     "starts_with_ends_with": "rows of a dataset, not metrics",
     "trim_spaces": "rows of a dataset, not metrics",
     "try_cast": "rows of a dataset, not metrics",
+    # The 7 cases between apache/ossie 438b953 and ea92bb7, answered the same way.
+    # test_aggregate_filter_as_a_question asks what a question can of the first.
+    "aggregate_filter": "aggregates of rows with a FILTER and a CASE, that no metric names",
+    "date_parts": "rows of a dataset, constants, and grouping by an expression",
+    "date_trunc_parts": "rows of a dataset, and constants",
+    "like_ilike": "rows of a dataset, not metrics",
+    "nvl_default": "rows of a dataset, not metrics",
+    "position_one_based": "rows of a dataset, not metrics",
+    "round_fallback": "CTEs and a UNION ALL of constants",
     "a16_filtered_window_total": (
         "a window over a measure, SUM(AGG(m)) OVER (), and a measure in a correlated "
         "scalar subquery"
@@ -437,6 +451,13 @@ EXPRESSION_CASES = (
     "starts_with_ends_with",
     "trim_spaces",
     "try_cast",
+    "aggregate_filter",
+    "date_parts",
+    "date_trunc_parts",
+    "like_ilike",
+    "nvl_default",
+    "position_one_based",
+    "round_fallback",
 )
 
 
@@ -512,8 +533,39 @@ def test_expression_texts_cut_the_select_list_and_the_condition(query, items, co
     assert expression_texts(query) == (items, condition)
 
 
+def selects(query: str) -> list[tuple[int, int]]:
+    """Where each SELECT of a query starts and ends in its text, when the query is several:
+    a WITH, whose SELECTs are in parentheses, or the sides of a UNION. A SELECT ends at the
+    parenthesis that closes around it, at a UNION or with the text. What it does not do:
+    find a SELECT inside another one, a subquery."""
+    found, start, inside, depth = [], None, 0, 0
+    for token in sqlglot.tokenize(query, read=OssieSQL):
+        if token.token_type == TokenType.R_PAREN:
+            depth -= 1
+        if start is not None and (
+            depth < inside or depth == inside and token.token_type == TokenType.UNION
+        ):
+            found.append((start, token.start))
+            start = None
+        if token.token_type == TokenType.SELECT:
+            assert start is None, f"a subquery: {query}"
+            start, inside = token.start, depth
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+    return [*found, (start, len(query))]
+
+
 def on_clickhouse(query: str) -> str:
-    """The case's query as ClickHouse SQL: each expression of the select list and the WHERE
+    """The case's query as ClickHouse SQL, each of its SELECTs read by one_on_clickhouse."""
+    out, done = [], 0
+    for start, end in selects(query):
+        out += [query[done:start], one_on_clickhouse(query[start:end]), " "]
+        done = end
+    return "".join(out)
+
+
+def one_on_clickhouse(query: str) -> str:
+    """A SELECT as ClickHouse SQL: each expression of the select list and the WHERE
     condition read by parse() from its own text and rewritten as a model's is, the
     datasets of scott_model read from their tables in scott."""
     tree = sqlglot.parse_one(query, read=OssieSQL)
@@ -546,6 +598,16 @@ SERVER_REFUSES = {
 }
 
 
+# Cases whose decimal literals are read as Decimal by a CAST of their text. A literal
+# is Float64 in ClickHouse, where 1.005 is stored below the tie, so ROUND(1.005, 2) is 1.00
+# and the case's 1.01 needs an exact value (docs/decisions/round-and-mod.md). With one,
+# as in a Decimal column, ROUND and the spec's fallback are checked digit for digit;
+# test_round_of_a_literal_is_that_of_a_float pins the literal's own answer.
+EXACT_LITERALS = {"round_fallback": (r"(?<=THEN)\s+(-?\d+\.\d+)", r" CAST('\1' AS DECIMAL(4, 3))")}
+
+SETTINGS = ", ".join(setting.sql() for setting in _settings())
+
+
 @pytest.mark.parametrize("case", EXPRESSION_CASES)
 def test_expression_case(ex, scott_duck, case):
     """greatest_least_null: GREATEST and LEAST are NULL if any argument is NULL, whatever
@@ -555,16 +617,48 @@ def test_expression_case(ex, scott_duck, case):
     assert calls, f"{case}.ost has no query"
     for index, match in enumerate(calls):
         columns, rows = expected(scott_duck, case, match["expansion"])
-        sql = on_clickhouse(match["query"])
+        # With the settings of every query the planner writes: an aggregate over no rows is
+        # NULL (aggregate_functions_null_for_empty), as SUM ... FILTER is in a group.
+        query = match["query"]
+        if case in EXACT_LITERALS:
+            query, replaced = re.subn(*EXACT_LITERALS[case], query)
+            assert replaced, f"{case}.ost has no decimal literal"
+        sql = f"{on_clickhouse(query)} SETTINGS {SETTINGS}"
         if (case, index) in SERVER_REFUSES:
             with pytest.raises(Exception, match=re.escape(SERVER_REFUSES[case, index])):
                 ex.client.query(sql)
             continue
         result = ex.client.query(sql)
-        assert [c.lower() for c in result.column_names] == [c.lower() for c in columns], sql
+        # The client names no columns when there are no rows (like_ilike's empty answers).
+        names = [c.lower() for c in result.column_names]
+        assert names == [c.lower() for c in columns] or not result.result_rows, sql
         ordered = sqlglot.parse_one(match["query"]).args.get("order") is not None
         assert rows_match(result.result_rows, rows, ordered, floats=True), (
             result.result_rows,
             rows,
             sql,
         )
+
+
+def test_round_of_a_literal_is_that_of_a_float(ex):
+    """round_fallback on a literal as written: Float64, a best-effort tie."""
+    rounded = [to_clickhouse(f"ROUND({x}, 2)") for x in ("0.125", "0.285", "1.005")]
+    assert ex.client.query(f"SELECT {', '.join(rounded)}").result_rows == [(0.13, 0.28, 1.0)]
+
+
+def test_aggregate_filter_as_a_question(ex, scott_duck):
+    """aggregate_filter's first query with FILTER on the metrics of a question: a
+    department with no salesman keeps its row, with 0 for the count and NULL for the rest."""
+    match = all_calls("aggregate_filter")[0]
+    _, rows = expected(scott_duck, "aggregate_filter", match["expansion"])
+    salesmen = "FILTER (WHERE emp.job = 'SALESMAN')"
+    metrics = ("emp_count", "sum_sal", "min_sal", "max_sal", "avg_sal")
+    result = ex.execute(
+        Query(
+            tuple(f"emp.{m} {salesmen} AS salesman_{m}" for m in metrics),
+            ("emp.deptno",),
+            order_by=("emp.deptno",),
+        )
+    )
+    # A question's columns start with its dimensions, as the query's do.
+    assert rows_match(result.rows, rows, ordered=True), (result.rows, rows, result.sql)

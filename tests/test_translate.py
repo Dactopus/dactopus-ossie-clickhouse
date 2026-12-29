@@ -894,6 +894,21 @@ TYPE_ARGUMENT = [
 TWO_STRINGS = ["x IN ('a' 'b')", "x = 'a' 'b'", "COALESCE(x, 'a' 'b')", "x IN ('c', 'a' 'b' 'd')"]
 TWO_NUMBERS = ["x + 10 .5", "x IN (1 .5)", "1.2.3", ".5 .5", "1.5e-3 .5"]
 
+SHIFT = ["a > > 1", "a >> 1", "a < < 1", "CASE WHEN a << 1 THEN 1 END"]
+VALUE_AFTER_TYPE = [
+    "str 'a%'",
+    "text 'a' = y",
+    "date 1",
+    "x > int 5",
+    "SUM(x) OVER (PARTITION BY a = range 1 AND 2)",
+]
+INTERVAL_VALUES = [
+    "d + INTERVAL 7 7 DAY",
+    "d + INTERVAL '7' 7 DAY",
+    "d + INTERVAL INTERVAL 7 DAY",
+    "d + INTERVAL DAY 7",
+]
+
 
 # text: what its refusal says, so that a form refused for another reason fails.
 READ_WITHOUT_A_WORD = {
@@ -917,6 +932,11 @@ READ_WITHOUT_A_WORD = {
     "SUBSTRING(s FROM FOR 2)": "FROM or FOR of SUBSTRING needs a number",
     "SUBSTRING(s FOR)": "FROM or FOR of SUBSTRING needs a number",
     "CAST(x AS Tuple(a Int32, b String))": "a type with named elements",
+    **dict.fromkeys(SHIFT, "ClickHouse has no operator >> or <<"),
+    **dict.fromkeys(VALUE_AFTER_TYPE, "has no operator in it"),
+    **dict.fromkeys(INTERVAL_VALUES, "INTERVAL takes one number and then its unit"),
+    "x IS NOT NOT NULL": "IS takes one NOT",
+    "IF x IS NULL, 1, 2)": "it is not an expression",
 }
 
 
@@ -932,6 +952,7 @@ def test_a_form_sqlglot_reads_without_a_word_is_refused_in_both_kinds_of_text(te
 
 @pytest.mark.parametrize("text", [t for t in READ_WITHOUT_A_WORD if t in {
     *NO_AND, *NO_THEN, *NO_WHERE, *NO_KEY, *NOT_CLOSED, *TWO_STRINGS, "COUNT(*) OVER",
+    *SHIFT, *VALUE_AFTER_TYPE, *INTERVAL_VALUES, "x IS NOT NOT NULL",
 }])  # fmt: skip
 def test_clickhouse_refuses_the_form_too(clickhouse, text):
     # So a CLICKHOUSE text loses nothing by the refusal.
@@ -1024,7 +1045,12 @@ def test_a_nested_low_bound_or_argument_is_parsed_once(form, monkeypatch):
 @pytest.mark.parametrize(
     "text",
     ["NOT NULL", "x AND NOT NULL", "CASE WHEN NOT NULL THEN 1 END", "COALESCE(x, NOT NULL)",
-     "x IS NOT NULL", "SUBSTRING(s FROM 2 FOR 3)", "SUBSTRING(s FOR 3)", "SUBSTRING(t.from)"],
+     "x IS NOT NULL", "SUBSTRING(s FROM 2 FOR 3)", "SUBSTRING(s FOR 3)", "NOT NOT x",
+     "bitShiftRight(a, 1)", "a > 1 AND b < 2", "text = 'a'", "t.str = 'a'", "interval > 5",
+     "t.interval > 5", "CASE text WHEN 'a' THEN 1 END", "TRIM(BOTH 'x' FROM s)",
+     "DATE '2026-01-01'", "TIMESTAMP_NTZ '2026-01-01 00:00:00'", "d + INTERVAL '7 days'",
+     "d + INTERVAL 7 DAY", "INTERVAL t.n DAY", "SUM(x) OVER (ORDER BY range ROWS 1 PRECEDING)",
+     "SUBSTRING(t.from)"],
 )  # fmt: skip
 def test_the_words_of_the_forms_refused_are_read_where_they_belong(text):
     parse(text)

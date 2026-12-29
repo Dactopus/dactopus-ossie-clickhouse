@@ -462,6 +462,13 @@ COMPLETED = [
     ("CAST(x AS DECIMAL(10 2, 1))", "CAST(x AS DECIMAL(10, 1))", "_type_argument_problem"),
     ("x IN ('a' 'b')", "x IN (CONCAT('a', 'b'))", "_TWO_STRINGS"),
     ("x + 10 .5", "x + 10.5", "_two_numbers"),
+    ("x NOT NULL", "NOT x IS NULL", "_NO_IS"),
+    ("SUBSTRING(s FROM FOR 2)", "SUBSTRING(s, 1, 2)", "_NO_BOUND"),
+    ("a > > 1", "a >> 1", "_SHIFT"),
+    ("x IS NOT NOT NULL", "NOT x IS (NOT NULL)", "_TWO_NOTS"),
+    ("INTERVAL 7 7 DAY", "INTERVAL '7' + INTERVAL '7' DAY", "_INTERVAL"),
+    ("INTERVAL DAY 7", "CAST(7 AS INTERVAL DAY)", "_INTERVAL"),
+    ("text 'a%'", "CAST('a%' AS TEXT)", "_type_before_value"),
 ]
 
 

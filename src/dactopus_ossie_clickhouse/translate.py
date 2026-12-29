@@ -1052,6 +1052,12 @@ _NAMED_ELEMENT = (
     "a type with named elements, such as Tuple(a Int32), is not read; leave the names out, or "
     "make the value a column of the table or view"
 )
+_SHIFT = (
+    "ClickHouse has no operator >> or <<; write one > or < to compare, or bitShiftRight(a, 1) "
+    "or bitShiftLeft(a, 1) to shift"
+)
+_TWO_NOTS = "IS takes one NOT; write x IS NOT NULL"
+_INTERVAL = "INTERVAL takes one number and then its unit; write INTERVAL '7' DAY"
 _NO_IS = "NULL after NOT needs IS; write x IS NOT NULL"
 _NO_BOUND = (
     "FROM or FOR of SUBSTRING needs a number after it; write SUBSTRING(s FROM 2 FOR 3), or "
@@ -1066,6 +1072,7 @@ _TWO_NUMBERS = (
     "number, as in 10.5, or put a comma or an operator between them, as in x IN (10, .5)"
 )
 _NO_WINDOW = "OVER needs a window in parentheses; write OVER () for one window over all rows"
+_NOT_READ = "it is not an expression; write a condition as CASE WHEN a THEN b END or IF(a, b, c)"
 _NOT_OPERAND = "NOT is not an operand in Ossie SQL; parenthesize it, as in x = (NOT a)"
 _NAMED_WINDOW = (
     "a named window is not supported, as no question has a WINDOW clause to define it; "
@@ -1180,6 +1187,64 @@ _OPERAND_ENDS = {
 }  # fmt: skip
 
 
+# What `type 'text'` is read for: the spec's DATE, TIME, TIMESTAMP and TIMESTAMP_NTZ, and the
+# other types of a date or time.
+_LITERAL_TYPES = exp.DataType.TEMPORAL_TYPES | {exp.DType.TIME, exp.DType.TIMETZ}
+_DATE_TOKENS = {
+    token for token in Parser.TYPE_TOKENS if token.name in {t.name for t in _LITERAL_TYPES}
+}
+_TYPE_TOKENS = {
+    token
+    for token in Parser.TYPE_TOKENS
+    if token not in _DATE_TOKENS and token not in (TokenType.INTERVAL, TokenType.NULL)
+}
+
+
+def _pair_problem(tokens: list[Token], i: int) -> str | None:
+    """What the token ``i`` makes with those before it that SQLGlot reads as something its
+    author did not write, or None."""
+    before, token = tokens[i - 1], tokens[i]
+    first = tokens[i - 2] if i > 1 else None
+    if first is not None and first.token_type == TokenType.DOT:
+        return None  # t.interval is a column
+    if before.token_type == token.token_type and token.token_type in (TokenType.GT, TokenType.LT):
+        return _SHIFT
+    if (
+        first is not None
+        and first.token_type == TokenType.IS
+        and before.token_type == token.token_type == TokenType.NOT
+    ):
+        return _TWO_NOTS
+    if before.token_type == token.token_type == TokenType.INTERVAL:
+        return _INTERVAL
+    if token.token_type not in (TokenType.STRING, TokenType.NUMBER):
+        return None
+    # INTERVAL 7 7 DAY is read as a sum, and INTERVAL DAY 7 as a cast of 7.
+    if (
+        first is not None
+        and first.token_type == TokenType.INTERVAL
+        and before.token_type in (TokenType.STRING, TokenType.NUMBER, TokenType.VAR)
+        and (i < 3 or tokens[i - 3].token_type != TokenType.DOT)
+    ):
+        return _INTERVAL
+    # `str 'a%'` is read as a cast of 'a%' to a string. RANGE is a type to SQLGlot.
+    after = tokens[i + 1].text.upper() if i + 1 < len(tokens) else ""
+    if after not in ("PRECEDING", "FOLLOWING") and (
+        before.token_type in _TYPE_TOKENS
+        or (token.token_type == TokenType.NUMBER and before.token_type in _DATE_TOKENS)
+    ):
+        return _type_before_value(before.text, token)
+    return None
+
+
+def _type_before_value(word: str, token: Token) -> str:
+    shown = f"'{token.text}'" if token.token_type == TokenType.STRING else token.text
+    return (
+        f"{word} {shown} has no operator in it; write one, as in {word} = {shown}. A value of a "
+        "type is written CAST('5' AS INT)"
+    )
+
+
 def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
     """What ``expression`` has in its tokens that the spec's grammar has no rule for and
     SQLGlot reads anyway, or None. A CLICKHOUSE text keeps NOT for an operand, as ClickHouse
@@ -1189,6 +1254,8 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
     except sqlglot.errors.SqlglotError:
         return None
     for i, (before, token) in enumerate(zip(tokens, tokens[1:], strict=False), 1):
+        if problem := _pair_problem(tokens, i):
+            return problem
         # t.distinct is a column: a name after a dot is not a keyword.
         name = i > 1 and tokens[i - 2].token_type == TokenType.DOT
         if token.token_type == TokenType.COMMA and not name and (
@@ -1288,6 +1355,8 @@ def _type_argument_problem(param: exp.DataTypeParam) -> str | None:
 
 def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     """What ``node`` is that the spec's grammar has no rule for and SQLGlot reads anyway."""
+    if isinstance(node, exp.Command):
+        return _NOT_READ
     if isinstance(node, exp.Window) and node.args.get("alias"):
         return _NAMED_WINDOW
     # `OVER` with nothing after it: SQLGlot's node has the keys of a window only when it read

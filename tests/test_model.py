@@ -1,4 +1,5 @@
 import copy
+import datetime
 import json
 import os
 import shutil
@@ -629,6 +630,52 @@ def test_duplicates(tmp_path, tpcds):
     ps = problems_of(tmp_path, tpcds)
     assert any("duplicate dataset name 'store_sales'" in p for p in ps)
     assert any("duplicate metric name 'total_profit'" in p for p in ps)
+
+
+@pytest.mark.parametrize("suffix", ["yaml", "json"])
+def test_a_repeated_name_hides_no_other_problem(tmp_path, tpcds, suffix):
+    # The SDK refuses a name written twice before the checks here run (apache/ossie#1198):
+    # every repeat and every other problem is still reported, in one run.
+    tpcds["datasets"].append(copy.deepcopy(tpcds["datasets"][0]))
+    tpcds["relationships"].append(copy.deepcopy(tpcds["relationships"][0]))
+    sales = next(d for d in tpcds["datasets"] if d["name"] == "store_sales")
+    sales["fields"].append(copy.deepcopy(sales["fields"][0]))
+    sales["metrics"].append(copy.deepcopy(sales["metrics"][0]) | {"name": "ss_quantity"})
+    sales["primary_key"] = ["nowhere"]
+    _only_dax(tpcds["metrics"][0])
+    relationship = tpcds["relationships"][0]["name"]
+    path = tmp_path / f"m.{suffix}"
+    path.write_text(json.dumps(tpcds) if suffix == "json" else yaml.safe_dump(tpcds))
+    with pytest.raises(ModelError) as e:
+        load_model(path)
+    assert [p.partition(" (")[0] for p in e.value.problems] == [
+        "duplicate dataset name 'store_sales'",
+        f"duplicate relationship name {relationship!r}",
+        "dataset 'store_sales': primary_key 'nowhere' is not a field of 'store_sales'",
+        "metric 'total_sales': no expression in a supported dialect",
+        f"duplicate field or metric in dataset 'store_sales' name {sales['fields'][0]['name']!r}",
+        "duplicate field or metric in dataset 'store_sales' name 'ss_quantity'",
+    ]
+
+
+def test_a_repeated_name_beside_an_error_of_the_schema(tmp_path, tpcds):
+    tpcds["metrics"].append(copy.deepcopy(tpcds["metrics"][0]))
+    tpcds["datasets"][0]["colour"] = "red"
+    tpcds["datasets"][1]["name"] = 7
+    assert problems_of(tmp_path, tpcds) == [
+        "datasets.0.colour: Extra inputs are not permitted",
+        "datasets.1.name: Input should be a valid string",
+        "duplicate metric name 'total_sales'",
+    ]
+
+
+def test_a_repeated_name_of_a_yaml_alias_and_a_name_like_the_repeats(tmp_path, tpcds):
+    # One object is two items of the list, and a third has the name the repeat could get.
+    metric = tpcds["metrics"][0]
+    third = copy.deepcopy(metric) | {"name": "total_sales (repeat 2)"}
+    tpcds["metrics"] = [metric, metric, third]
+    tpcds["ai_context"] = {"instructions": "x", "since": datetime.date(2026, 1, 1)}
+    assert problems_of(tmp_path, tpcds) == ["duplicate metric name 'total_sales'"]
 
 
 def test_duplicate_in_another_case(tmp_path, tpcds):

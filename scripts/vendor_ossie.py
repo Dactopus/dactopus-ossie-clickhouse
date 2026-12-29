@@ -4,7 +4,8 @@ apache-ossie is not on PyPI, and PyPI refuses a package that depends on a git
 reference, so this package carries a copy (docs/decisions/vendored-ossie.md).
 The copy is upstream's python/src/ossie at one commit, with LICENSE and NOTICE,
 and one change: the package's imports of itself are relative, so no code of an
-apache-ossie installed next to it is imported. vendor.txt names the commit.
+apache-ossie installed next to it is imported. The packages in SKIPPED stay
+upstream. vendor.txt names the commit.
 
     python scripts/vendor_ossie.py <commit>  # replace the copy with that commit's
     python scripts/vendor_ossie.py main      # the weekly run, on Ossie's main
@@ -29,9 +30,16 @@ VENDOR = ROOT / "src/dactopus_ossie_clickhouse/_vendor"
 TARGET = VENDOR / "ossie"
 PIN = VENDOR / "vendor.txt"
 SHOWN = TARGET.relative_to(ROOT)
+# Upstream's packages next to the modules that the executor does not read, and that the
+# modules do not import (_SKIPPED_IMPORT checks): `ontology` needs `ply`.
+SKIPPED = frozenset({"ontology"})
 
 _SELF_IMPORT = re.compile(r"^(\s*)from ossie(?:\.(\w+))? import ", re.MULTILINE)
 _LEFT = re.compile(r"^\s*(?:import ossie\b|from ossie\b)", re.MULTILINE)
+_SKIPPED_IMPORT = re.compile(
+    r"^\s*from (?:ossie)?\.?(?:\s+import\s.*)?\b({})\b".format("|".join(sorted(SKIPPED))),
+    re.MULTILINE,
+)
 
 
 def fetch(ref: str, into: Path) -> str:
@@ -52,6 +60,8 @@ def fetch(ref: str, into: Path) -> str:
 
 
 def relative(source: str, name: str) -> str:
+    if skipped := _SKIPPED_IMPORT.search(source):
+        raise SystemExit(f"{name} imports {skipped[1]!r}, which this script does not copy")
     out = _SELF_IMPORT.sub(lambda m: f"{m[1]}from .{m[2] or ''} import ", source)
     if _LEFT.search(out):
         raise SystemExit(f"{name}: an import of ossie this script cannot make relative")
@@ -63,7 +73,7 @@ def copy(checkout: Path) -> dict[str, str]:
     other = [
         p.name
         for p in package.iterdir()
-        if p.name != "__pycache__" and (p.is_dir() or p.suffix != ".py")
+        if p.name not in SKIPPED | {"__pycache__"} and (p.is_dir() or p.suffix != ".py")
     ]
     if other:
         raise SystemExit(f"{PACKAGE} has {other}, not modules: teach this script about them")

@@ -126,8 +126,20 @@ def _read(path: Path, label: str) -> OssieSemanticModel:
     try:
         return parse(text)
     except ValidationError as e:
-        names = _dataset_names(text, path.suffix == ".json")
-        raise ModelError([label + _format(err, names) for err in _relevant(e.errors())]) from e
+        data = _data(text, path.suffix == ".json")
+        errors, repeated = e.errors(), _repeated_names(data)
+        if repeated:
+            # The SDK refuses a name written twice, and says nothing of what only the checks
+            # here find. With the repeats told apart it reads the file, and _check_file and
+            # _check_whole report them with everything else.
+            try:
+                return _named_as_written(
+                    OssieSemanticModel.from_ossie_json(_told_apart(data)), data
+                )
+            except ValidationError as other:
+                errors = other.errors()
+        problems = [_format(err, _dataset_names(data)) for err in _relevant(errors)] + repeated
+        raise ModelError([label + p for p in problems]) from e
     except (json.JSONDecodeError, yaml.YAMLError) as e:
         raise ModelError([f"cannot read {path}: {e}"]) from e
     except ValueError as e:  # a document rule, with the paths that break it
@@ -695,15 +707,104 @@ def _relevant(errors: list[dict]) -> list[dict]:
     ]
 
 
-def _dataset_names(text: str, is_json: bool) -> list:
-    """The `name` of each dataset of a document that failed the schema, to name it in a
-    message instead of its index; empty when the text has no such list."""
+def _data(text: str, is_json: bool):
+    """A document that failed the schema as plain data, for what the messages say of it;
+    None when it cannot be read."""
     try:
         # The SDK's loader strips a leading BOM from JSON, so a file that has one loads.
-        data = json.loads(text.removeprefix("\ufeff")) if is_json else yaml.safe_load(text)
-        return [d.get("name") if isinstance(d, dict) else None for d in data["datasets"]]
-    except (ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
-        return []
+        return json.loads(text.removeprefix("\ufeff")) if is_json else yaml.safe_load(text)
+    except (ValueError, yaml.YAMLError):
+        return None
+
+
+def _objects(data, key: str) -> list:
+    """The list under ``key`` of a mapping; empty when ``data`` has no such list."""
+    found = data.get(key) if isinstance(data, Mapping) else None
+    return found if isinstance(found, list) else []
+
+
+def _name(data) -> str | None:
+    """The `name` of a mapping, None unless it is a string."""
+    name = data.get("name") if isinstance(data, Mapping) else None
+    return name if isinstance(name, str) else None
+
+
+def _dataset_names(data) -> list:
+    """The `name` of each dataset of a document that failed the schema, to name it in a
+    message instead of its index."""
+    return [_name(d) for d in _objects(data, "datasets")]
+
+
+def _namespaces(data) -> list[tuple[str, list]]:
+    """The lists of ``data``, a document, whose objects share one namespace, each with what
+    a message calls it: those of the model, and each dataset's fields with its metrics."""
+    return [
+        *((kind, _objects(data, attr)) for kind, attr in _NAMED),
+        *(
+            (
+                f"field or metric in dataset {_name(d)!r}",
+                _objects(d, "fields") + _objects(d, "metrics"),
+            )
+            for d in _objects(data, "datasets")
+        ),
+    ]
+
+
+def _repeated_names(data) -> list[str]:
+    """The names ``data`` repeats as written, in the words of _repeated_in_a_list and
+    _repeated_in_a_dataset; empty when the SDK has no such reason to refuse it."""
+    problems: list[str] = []
+    for kind, objects in _namespaces(data):
+        names = [n for o in objects if (n := _name(o)) is not None]
+        if len(set(names)) < len(names):
+            problems += _duplicates(kind, names)
+    return problems
+
+
+def _told_apart(data) -> str:
+    """``data`` as JSON with each repeat of a name renamed. A value JSON has no form for,
+    which the SDK allows in ai_context only, becomes text: nothing checks it there."""
+    # A copy, as a YAML alias makes one object two items of a list.
+    data = json.loads(json.dumps(data, default=str, skipkeys=True))
+    for _, objects in _namespaces(data):
+        taken = {_name(o) for o in objects}
+        seen: set[str] = set()
+        for o in objects:
+            if (name := _name(o)) is None:
+                continue
+            repeat, count = name, 1
+            while repeat in seen or (count > 1 and repeat in taken):
+                count += 1
+                repeat = f"{name} (repeat {count})"
+            seen.add(repeat)
+            o["name"] = repeat
+    return json.dumps(data)
+
+
+def _named_as_written(doc: OssieSemanticModel, data) -> OssieSemanticModel:
+    """``doc``, read from _told_apart(data), with the names ``data`` has."""
+
+    def renamed(objects: list, written: list) -> list:
+        return [
+            o.model_copy(update={"name": w["name"]}) for o, w in zip(objects, written, strict=True)
+        ]
+
+    update = {
+        attr: renamed(objects, _objects(data, attr))
+        for _, attr in _NAMED
+        if (objects := getattr(doc, attr))
+    }
+    update["datasets"] = [
+        d.model_copy(
+            update={
+                attr: renamed(objects, _objects(w, attr))
+                for attr in ("fields", "metrics")
+                if (objects := getattr(d, attr))
+            }
+        )
+        for d, w in zip(update["datasets"], data["datasets"], strict=True)
+    ]
+    return doc.model_copy(update=update)
 
 
 def _source_problem(err: dict, names: list) -> str | None:

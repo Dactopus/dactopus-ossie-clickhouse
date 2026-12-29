@@ -372,6 +372,12 @@ aggregate (`SUM(x) * customer.rate`), even when the question groups by that
 field; `validate` reports it.
 A window metric cannot be used in a filter (ClickHouse does not allow a
 window function in `HAVING`); the planner rejects it with a message.
+A filter, and the condition of `FILTER (WHERE ...)`, is a condition: a
+number, a text or a date alone (`SUM(amount) FILTER (WHERE amount)`) is
+refused, and `validate` reports the metric. Declare `datatype: Boolean` on a
+flag a filter may name alone; one declared `Integer` is compared,
+`is_paid <> 0`
+([decision](decisions/filter-is-a-condition.md)).
 An aggregate over aggregates is a window or nothing: `SUM(SUM(x)) OVER ()`
 passes, while `AVG(COUNT(x))`, `AVG(SUM(x) OVER ())` and an aggregate in
 another's `FILTER (WHERE ...)` are refused in every question and reported

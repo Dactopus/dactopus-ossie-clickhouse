@@ -34,6 +34,12 @@ from dactopus_ossie_clickhouse._vendor.ossie import (
     OssieSemanticModel,
     OssieTableSource,
 )
+from dactopus_ossie_clickhouse.condition import (
+    column_kind,
+    condition_problem,
+    datatype_kind,
+    value_kind,
+)
 from dactopus_ossie_clickhouse.model import (
     SOURCE_QUALIFIER,
     ModelError,
@@ -1064,7 +1070,56 @@ class Planner:
             used.add(ds.name)
             return self._field_expr(ds, f)
 
-        return tree.transform(inline)
+        inlined = tree.transform(inline)  # names first: an unknown one has its own error
+        if parsed is None:
+            self._conditions(tree, metrics, scope)
+        return inlined
+
+    def _conditions(
+        self,
+        tree: exp.Expression,
+        metrics: bool,
+        scope: OssieDataset | None = None,
+        whole: bool | None = None,
+    ) -> None:
+        """Refuse a filter, or the condition of a FILTER, that is known to be no condition
+        (condition.py). ``whole``: ``tree`` is a condition itself, as a question's filter is."""
+        found = [f.expression.this for f in tree.find_all(exp.Filter)]
+        if metrics if whole is None else whole:
+            found.append(tree)
+        for condition in found:
+            if problem := condition_problem(condition, lambda c: self._kind(c, metrics, scope)):
+                raise PlanError(problem)
+
+    def _kind(self, column: exp.Column, metrics: bool, scope: OssieDataset | None) -> str | None:
+        """What the metric, field or source column that ``column`` names is (value_kind): its
+        declared type, else that of its expression, down to the server's type of a column."""
+        if metrics and (m := self._named_metric(column)):
+            if m.datatype:
+                return datatype_kind(m.datatype)
+            home = self._scopes.get(m.name.upper())
+            asked = m.name.upper() in self._expressions
+            text = self._expressions[m.name.upper()][1] if asked else pick_expression(m.expression)
+            tree = self._parse(text, question=asked)
+            return value_kind(tree, lambda c: self._kind(c, asked, home))
+        ds = scope
+        if column.table and (scope is None or column.table.upper() != SOURCE_QUALIFIER):
+            ds = self._datasets.get(column.table.upper())
+        if ds is None:
+            return None
+        if scope is not None and column.table:
+            return self._source_kind(ds, column)
+        f = self._fields[ds.name.upper()].get(column.name.upper())
+        if f is None:
+            return None
+        if f.datatype:
+            return datatype_kind(f.datatype)
+        tree = self._parse(pick_expression(f.expression), field=True)
+        return value_kind(tree, lambda c: self._source_kind(ds, c))
+
+    def _source_kind(self, ds: OssieDataset, column: exp.Column) -> str | None:
+        info = (self.catalog or {}).get(ds.name)
+        return column_kind(info.type_of(column.name)) if info else None
 
     def _agg(
         self,
@@ -1827,7 +1882,9 @@ class Planner:
                 )
         self._time_strings(cond, metrics=False)
         read: set[str] = set()
-        cond = rewrite_tree(self.resolve(shown, read, parsed=cond), self._zone)
+        resolved = self.resolve(shown, read, parsed=cond)
+        self._conditions(cond, metrics=False, whole=True)
+        cond = rewrite_tree(resolved, self._zone)
         homes = {self.dataset(t).name for _, args, _ in _aggregate_reads(tree) for t in args if t}
         for home in sorted(homes):
             if missing := read - self._reachable(home):

@@ -329,6 +329,14 @@ async def test_a_tool_that_takes_no_argument_ignores_a_key_a_client_adds(client)
 
 
 @pytest.mark.anyio
+async def test_query_refuses_a_filter_that_is_no_condition(client):
+    asked = {"metrics": ["total_sales"], "filters": ["total_sales"]}
+    r = await client.call_tool("query", asked)
+    assert not r.is_error
+    assert "total_sales <> 0" in r.structured_content["error"]
+
+
+@pytest.mark.anyio
 async def test_query_filters_must_be_a_list_and_an_empty_one_is_no_filter(client):
     r = await client.call_tool(
         "query", {"metrics": ["total_sales"], "filters": "date_dim.d_year = 1998"}

@@ -126,6 +126,16 @@ aggregates of another.
 
 Decision: [Evaluate each aggregate over its own dataset](decisions/components.md).
 
+## Filters are conditions
+
+A filter compares, or names a boolean field: `-f "orders.amount > 0"`,
+`-f "orders.is_paid"`. A number, a text or a date alone, `-f
+"orders.amount"`, is refused with what to write, `orders.amount <> 0`. A
+value of unknown type is accepted, such as a field that declares no
+`datatype` when no server is asked.
+
+Decision: [A filter is a condition](decisions/filter-is-a-condition.md).
+
 ## Filters on the many side
 
 A filter on a dataset whose rows reference the metric's, the many side

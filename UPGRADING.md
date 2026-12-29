@@ -38,6 +38,22 @@ upgrade.
   - `x NOT NULL`: write `x IS NOT NULL`.
   - `FROM` or `FOR` of `SUBSTRING` with nothing after it,
     `SUBSTRING(s FROM FOR 2)`: write `SUBSTRING(s FROM 1 FOR 2)`.
+  - `x IS NOT NOT NULL`: write `x IS NOT NULL`.
+  - `a > > 1` and `a < < 1`, and `a >> 1` and `a << 1`, which ClickHouse
+    answered with a syntax error: write one sign to compare, or
+    `bitShiftRight(a, 1)` or `bitShiftLeft(a, 1)` to shift.
+  - A type before a value, `text 'a%'` or `date 1`, sent as a cast: write
+    `text = 'a%'`, or `CAST('5' AS INT)`. `DATE '2026-01-31'` and the other
+    literals of a date or time stay.
+  - `INTERVAL` with two numbers, twice, or with its unit first: write
+    `INTERVAL '7' DAY`.
+- Compare in each filter that names a number, a text or a date alone, in a
+  question and in a metric's `FILTER (WHERE ...)`: write `orders.amount <> 0`,
+  not `orders.amount`, which kept the rows with an amount other than 0.
+  Declare `datatype: Boolean` on a flag that a filter names alone; one declared
+  `Integer` is refused there. A field without `datatype` is judged by its
+  expression and its column in ClickHouse
+  ([decision](https://github.com/Dactopus/dactopus-ossie-clickhouse/blob/main/docs/decisions/filter-is-a-condition.md)).
 - Give each dataset, relationship, metric and field its own name in an
   `OssieSemanticModel` or `OssieDataset` built in Python: a name written twice
   in one list, or a dataset's metric named as its field, now raises pydantic's

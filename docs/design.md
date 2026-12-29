@@ -100,6 +100,9 @@ release history is in
 - [A metric of the one side by the many side](decisions/one-side-by-many-side.md):
   each row of the metric's dataset counts once per group, over a spine of
   distinct keys.
+- [A filter is a condition](decisions/filter-is-a-condition.md): a filter
+  known to be a number, a text or a date is refused; one of unknown type is
+  not.
 - [A metric that reads no dataset](decisions/metric-without-dataset.md):
   answered without `FROM`.
 - [Expressions over metrics in a question](decisions/expressions-over-metrics.md):

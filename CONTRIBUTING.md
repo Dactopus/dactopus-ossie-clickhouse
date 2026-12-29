@@ -120,6 +120,7 @@ evidence; the ones that matter most for a pull request:
 | `src/dactopus_ossie_clickhouse/model.py` | Load and validate a model on top of `apache-ossie`. |
 | `src/dactopus_ossie_clickhouse/_vendor/ossie/` | A copy of [`apache-ossie`](https://github.com/apache/ossie/tree/main/python) until it is on PyPI; never edited by hand. |
 | `src/dactopus_ossie_clickhouse/translate.py` | Ossie expression to ClickHouse SQL, on the [SQLGlot](https://github.com/tobymao/sqlglot) AST. |
+| `src/dactopus_ossie_clickhouse/condition.py` | Whether a filter is a condition. |
 | `src/dactopus_ossie_clickhouse/planner.py` | Question to one `SELECT`. |
 | `src/dactopus_ossie_clickhouse/executor.py` | Introspection, execution, result cleanup. |
 | `src/dactopus_ossie_clickhouse/access.py` | Trim the model to the caller's rights; policy file. |

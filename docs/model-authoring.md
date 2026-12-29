@@ -378,7 +378,8 @@ another's `FILTER (WHERE ...)` are refused in every question and reported
 by `validate` (ClickHouse refuses them; foundational semantics,
 the merged specification does not define them).
 Frames are the spec's: `ROWS` frames that hold the current row and
-`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`; others are
+`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. The `n` of `n
+PRECEDING` is a number: ClickHouse takes no column there. Others are
 rejected, `EXCLUDE` included (ClickHouse has none), and so is a named window
 (`OVER w`). A window's `ORDER BY` takes `NULLS FIRST` or `NULLS LAST`;
 without it, NULL is the largest value: last for `ASC`, first for `DESC`

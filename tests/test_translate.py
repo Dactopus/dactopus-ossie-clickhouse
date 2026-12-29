@@ -849,8 +849,64 @@ NOT_OPERAND = [
 ]
 
 
+NO_AND = [
+    "x BETWEEN 1 5",
+    "x NOT BETWEEN 1 5",
+    "(x BETWEEN 1 5)",
+    "x BETWEEN 1 AND 5 AND y BETWEEN 2 3",
+    "x BETWEEN CASE WHEN a AND b THEN 1 END 5",  # an AND that is not its own
+    "SUM(CASE WHEN x BETWEEN 1 5 THEN y END)",
+]
+NO_THEN = [
+    "CASE WHEN a b END",
+    "CASE x WHEN 1 2 END",
+    "CASE WHEN a THEN b WHEN c d ELSE x END",
+    "CASE WHEN a CASE WHEN b THEN c END END",
+    "CASE WHEN t.then t.when END",
+]
+NO_WHERE = [
+    "SUM(x) FILTER (x > 0)",
+    "COUNT(*) FILTER (a)",
+    'SUM(x) FILTER ("where" > 0)',
+    "PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) FILTER (x > 0)",
+]
+NO_KEY = ["SUM(x) OVER (PARTITION BY)", "SUM(x) OVER (PARTITION BY ORDER BY x)"]
+NOT_CLOSED = {
+    "CAST(x AS INT": "CAST",
+    "CAST(x AS DECIMAL(10, 2)": "CAST",
+    "CAST(x AS INT + 1": "CAST",  # was the cast plus 1
+    "1 + TRY_CAST(x AS INT": "TRY_CAST",
+    "EXTRACT(YEAR FROM d": "EXTRACT",
+    "TRIM(x": "TRIM",
+    "SUBSTRING(x, 1, 2": "SUBSTRING",
+    "POSITION(a IN b": "POSITION",
+}
+TYPE_ARGUMENT = [
+    "CAST(x AS DECIMAL(10 2, 1))",
+    "CAST(x AS DECIMAL(10 2))",
+    "CAST(x AS DECIMAL(10 .2))",
+    "CAST(x AS DECIMAL(1.2.3))",
+    "CAST(x AS DECIMAL(.5.3))",
+    "CAST(x AS DECIMAL(10, 2 1))",
+    "TRY_CAST(x AS DECIMAL(a.b))",
+]
+TWO_STRINGS = ["x IN ('a' 'b')", "x = 'a' 'b'", "COALESCE(x, 'a' 'b')", "x IN ('c', 'a' 'b' 'd')"]
+TWO_NUMBERS = ["x + 10 .5", "x IN (1 .5)", "1.2.3", ".5 .5", "1.5e-3 .5"]
+
+
 # text: what its refusal says, so that a form refused for another reason fails.
 READ_WITHOUT_A_WORD = {
+    **dict.fromkeys(NO_AND, "expected AND between the bounds of BETWEEN"),
+    **dict.fromkeys(NO_THEN, "CASE needs THEN"),
+    **dict.fromkeys(NO_WHERE, "expected WHERE in FILTER"),
+    **dict.fromkeys(NO_KEY, "PARTITION BY needs a key"),
+    **{text: rf"expected \) to close {name}\(" for text, name in NOT_CLOSED.items()},
+    **dict.fromkeys(TYPE_ARGUMENT, "a type takes plain numbers"),
+    **dict.fromkeys(TWO_STRINGS, "two strings side by side"),
+    **dict.fromkeys(TWO_NUMBERS, "two numbers side by side"),
+    "COUNT(*) OVER": "OVER needs a window in parentheses",
+    "SUM(x) OVER": "OVER needs a window in parentheses",
+    "ROW_NUMBER() OVER + 1": "OVER needs a window in parentheses",
     **dict.fromkeys(EMPTY_ELEMENT, "a list has an element missing"),
     **dict.fromkeys(MISSING_BOUND, "a window frame needs a bound at each end"),
     **dict.fromkeys(NAMED_WINDOW, "a named window is not supported"),
@@ -866,6 +922,15 @@ def test_a_form_sqlglot_reads_without_a_word_is_refused_in_both_kinds_of_text(te
             parse(text, **kwargs)
     with pytest.raises(ValueError, match=refusal):
         parse(ClickHouseText(text))
+
+
+@pytest.mark.parametrize("text", [t for t in READ_WITHOUT_A_WORD if t in {
+    *NO_AND, *NO_THEN, *NO_WHERE, *NO_KEY, *NOT_CLOSED, *TWO_STRINGS, "COUNT(*) OVER",
+}])  # fmt: skip
+def test_clickhouse_refuses_the_form_too(clickhouse, text):
+    # So a CLICKHOUSE text loses nothing by the refusal.
+    with pytest.raises(Exception, match="SYNTAX_ERROR|Syntax error|BAD_ARGUMENTS"):
+        clickhouse.query(f"SELECT {text}")
 
 
 # In a CLICKHOUSE text (1,) is a tuple of one element, and (1) is the number, so the advice
@@ -942,6 +1007,15 @@ BETWEEN_FRAME = "ROWS BETWEEN 1 PRECEDING AND CURRENT ROW"
         ("SUM(x) OVER w", "OVER (PARTITION BY y ORDER BY x)", "SUM(x) {}"),
         ("x = NOT a", "x = (NOT a)", "{}"),
         ('""', '"x y"', "{}"),
+        ("x BETWEEN 1 5", "x BETWEEN 1 AND 5", "{}"),
+        ("CASE WHEN a b END", "CASE WHEN a THEN b END", "{}"),
+        ("CASE x WHEN 1 2 END", "CASE x WHEN 1 THEN 2 END", "{}"),
+        ("SUM(x) FILTER (x > 0)", "SUM(x) FILTER (WHERE x > 0)", "{}"),
+        ("CAST(x AS DECIMAL(10 2))", "CAST(x AS DECIMAL(10, 2))", "{}"),
+        ("x IN ('a' 'b')", "x IN ('a', 'b')", "{}"),
+        ("x IN ('a' 'b')", "'a' || 'b'", "{}"),
+        ("x IN (10 .5)", "x IN (10, .5)", "{}"),
+        ("SUM(x) OVER", "OVER ()", "SUM(x) {}"),
     ],
 )  # fmt: skip
 def test_the_example_in_each_of_those_refusals_is_accepted(refused, example, wrap):
@@ -973,6 +1047,18 @@ def test_the_example_in_each_of_those_refusals_is_accepted(refused, example, wra
         'f("a,,b", x) IN (1, NOT a OR b)',
         "x IS NOT NULL AND NOT y IN (1)",
         "x BETWEEN 1 AND 2 AND NOT y",
+        "x BETWEEN CASE WHEN a AND b THEN 1 END AND 5",
+        "x BETWEEN (y BETWEEN 1 AND 2) AND TRUE",
+        "CASE WHEN t.then THEN t.when ELSE 'when' END",
+        "CASE WHEN CASE WHEN a THEN b END THEN c ELSE CASE x WHEN 1 THEN 2 END END",
+        'SUM(x) FILTER (WHERE "where" > 0) OVER (PARTITION BY y)',
+        "CAST(x AS DateTime64(3, 'UTC'))",
+        "CAST(x AS VARCHAR(10))",
+        "CAST(TRIM(CAST(x AS VARCHAR)) AS DECIMAL(10, 2))",
+        "date(x + 1)",
+        "x IN ('a''b', 'c')",
+        "x IN (10, .5, 1.5e-3)",
+        "SUM(t.over) OVER ()",
         "COALESCE(NOT a, FALSE)",
         "MOD(NOT flag, 2)",
         "(x IN (1, 2)) = (NOT a)",
@@ -1652,12 +1738,19 @@ def test_a_column_named_as_a_keyword_runs_before_a_comma(clickhouse, text):
         "x IN (a NOT IN (1), b)",
         "x IN (a NOT BETWEEN 1 AND 2)",
         "x NOT IN (a NOT LIKE 'b')",
-        "x BETWEEN a IS NOT NULL AND b",
     ],
 )
 def test_a_negated_predicate_as_an_operand_is_a_chain(text):
     with pytest.raises(ValueError, match="comparisons do not chain"):
         parse(text)
+
+
+@pytest.mark.parametrize("bound", ["a IS NOT NULL", "a IS NULL", "a = 1", "a IN (1)"])
+def test_a_comparison_as_a_bound_of_between_is_told_to_be_parenthesized(bound):
+    # A bound ends where a comparison starts, so the AND is missing there.
+    with pytest.raises(ValueError, match="parenthesize a bound that is a comparison"):
+        parse(f"x BETWEEN {bound} AND b")
+    parse(f"x BETWEEN ({bound}) AND b")
 
 
 # A NOT the author wrote is told of the NOT, also around a predicate: the advice for a

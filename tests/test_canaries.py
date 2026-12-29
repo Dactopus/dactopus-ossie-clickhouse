@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import sqlglot
+from pydantic import ValidationError
 from sqlglot import exp
 
 from dactopus_ossie_clickhouse._vendor.ossie import OssieSemanticModel
@@ -446,4 +447,43 @@ def test_ossie_greatest_and_least_are_null_if_any_argument_is():
     assert "the result is NULL if any argument is NULL" in text, (
         "apache/ossie's expression_language.md no longer says that GREATEST and LEAST are NULL "
         "if any argument is NULL (Comparison Functions): check _null_if_any_null in translate.py"
+    )
+
+
+# (expression with a word, a key, a comma or a parenthesis missing, SQLGlot's SQL for it, the
+# rule that refuses it).
+COMPLETED = [
+    ("x BETWEEN 1 5", "x BETWEEN 1 AND 5", "_OssieParser._parse_between"),
+    ("CASE WHEN a b END", "CASE WHEN a THEN b END", "_NO_THEN"),
+    ("SUM(x) FILTER (x > 0)", "SUM(x) FILTER(WHERE x > 0)", "_OssieParser._parse_where"),
+    ("SUM(x) OVER (PARTITION BY)", "SUM(x) OVER ()", "_OssieParser._parse_partition_by"),
+    ("SUM(x) OVER", "SUM(x) OVER ()", "_NO_WINDOW"),
+    ("CAST(x AS INT", "CAST(x AS INT)", "_closed"),
+    ("CAST(x AS DECIMAL(10 2, 1))", "CAST(x AS DECIMAL(10, 1))", "_type_argument_problem"),
+    ("x IN ('a' 'b')", "x IN (CONCAT('a', 'b'))", "_TWO_STRINGS"),
+    ("x + 10 .5", "x + 10.5", "_two_numbers"),
+]
+
+
+@pytest.mark.parametrize(("text", "completed", "rule"), COMPLETED)
+def test_sqlglot_completes_a_malformed_expression(text, completed, rule):
+    try:
+        actual = sqlglot.parse_one(text).sql()
+    except sqlglot.errors.ParseError:
+        actual = "an error"
+    assert actual == completed, (
+        f"SQLGlot {sqlglot.__version__} reads {text} as {actual}, no longer as {completed}: "
+        f"check whether {rule} in translate.py is still needed"
+    )
+
+
+def test_ossie_refuses_a_repeated_name_without_the_other_problems():
+    dataset = {"name": "d", "source": "s.t"}
+    with pytest.raises(ValidationError) as raised:
+        OssieSemanticModel.model_validate(
+            {"version": SUPPORTED_VERSION, "name": "m", "datasets": [dataset, dataset]}
+        )
+    assert [error["type"] for error in raised.value.errors()] == ["value_error"], (
+        "apache-ossie no longer refuses two datasets of one name with a ValueError of its own: "
+        "check model._told_apart and docs/decisions/vendored-ossie.md"
     )

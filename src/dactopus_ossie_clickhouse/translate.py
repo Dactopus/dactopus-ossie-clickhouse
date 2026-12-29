@@ -264,6 +264,20 @@ _BUILDERS = {
 }
 
 
+def _closed(name: str, parser: Callable) -> Callable:
+    """The parser of a special syntax, refusing a call without its closing parenthesis:
+    SQLGlot reads `CAST(x AS INT` as if it were there, and `CAST(x AS INT + 1` as the
+    cast plus 1."""
+
+    def closed(self) -> exp.Expression | None:
+        node = parser(self)
+        if self._curr is None or self._curr.token_type != TokenType.R_PAREN:
+            self.raise_error(f"expected ) to close {name}(")
+        return node
+
+    return closed
+
+
 class _OssieParser(Parser):
     # Only the catalog's functions get SQLGlot's typed nodes; any other name
     # parses as exp.Anonymous and prints as written. FUNCTION_PARSERS holds the
@@ -275,7 +289,7 @@ class _OssieParser(Parser):
         **{name: _checked(name, _BUILDERS.get(name)) for name in _SIGNATURES},
     }
     FUNCTION_PARSERS = {
-        name: parser
+        name: _closed(name, parser)
         for name, parser in Parser.FUNCTION_PARSERS.items()
         if name in _CATALOG and name not in _SIGNATURES
     }
@@ -295,6 +309,38 @@ class _OssieParser(Parser):
         node = Parser.UNARY_PARSERS[TokenType.NOT](self)
         node.meta["written"] = True
         return node
+
+    # SQLGlot takes a missing word or key as written in the next three, and the SQL sent has
+    # it: `x BETWEEN 1 5` as BETWEEN 1 AND 5 (compliance/expressions/invalid.txt). ClickHouse
+    # answers each with a syntax error, so a CLICKHOUSE text is refused for them too.
+
+    def _parse_between(self, this):
+        index = self._index
+        if not self._match_text_seq("SYMMETRIC"):
+            self._match_text_seq("ASYMMETRIC")
+        if self._parse_range_rhs() and self._curr and self._curr.token_type != TokenType.AND:
+            self.raise_error(
+                "expected AND between the bounds of BETWEEN, as in x BETWEEN 1 AND 5; "
+                "parenthesize a bound that is a comparison"
+            )
+        self._retreat(index)
+        return super()._parse_between(this)
+
+    def _parse_where(self, skip_where_token: bool = False):
+        # The caller has read the WHERE of FILTER (WHERE ...), if there was one.
+        if skip_where_token and self._prev.token_type != TokenType.WHERE:
+            self.raise_error("expected WHERE in FILTER, as in SUM(x) FILTER (WHERE x > 0)")
+        return super()._parse_where(skip_where_token)
+
+    def _parse_partition_by(self):
+        index = self._index
+        keys = super()._parse_partition_by()
+        if self._index > index and not keys:
+            self.raise_error(
+                "PARTITION BY needs a key; name one, or leave PARTITION BY out for one "
+                "window over all rows"
+            )
+        return keys
 
     def _parse_position(self, haystack_first: bool = False) -> exp.StrPosition:
         # POSITION(substr IN str) keeps its special syntax, which the signature check
@@ -407,7 +453,7 @@ def _frame_problem(spec: exp.WindowSpec) -> str | None:
     return (
         f"window frame {spec.sql()} is not supported; use ROWS BETWEEN UNBOUNDED or "
         "n PRECEDING (or CURRENT ROW) AND CURRENT ROW (or n FOLLOWING), or "
-        "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW"
+        "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, with n a number, not a column"
     )
 
 
@@ -982,6 +1028,23 @@ _FRAME_BOUND = (
     "a window frame needs a bound at each end; write ROWS BETWEEN 1 PRECEDING AND "
     "CURRENT ROW, or ROWS 1 PRECEDING for a frame that ends at the current row"
 )
+_NO_THEN = (
+    "CASE needs THEN between a condition and its result; write CASE WHEN a THEN b END, or "
+    "CASE x WHEN 1 THEN 2 END"
+)
+_TYPE_ARGUMENT = (
+    "a type takes plain numbers separated by commas; write CAST(x AS DECIMAL(10, 2)) for 10 "
+    "digits, 2 of them after the point"
+)
+_TWO_STRINGS = (
+    "two strings side by side need a comma or an operator between them; write "
+    "x IN ('a', 'b') for two values, or 'a' || 'b' for one"
+)
+_TWO_NUMBERS = (
+    "two numbers side by side, or one with two decimal points, are not a number; write one "
+    "number, as in 10.5, or put a comma or an operator between them, as in x IN (10, .5)"
+)
+_NO_WINDOW = "OVER needs a window in parentheses; write OVER () for one window over all rows"
 _NOT_OPERAND = "NOT is not an operand in Ossie SQL; parenthesize it, as in x = (NOT a)"
 _NAMED_WINDOW = (
     "a named window is not supported, as no question has a WINDOW clause to define it; "
@@ -1117,6 +1180,18 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
                 if _one_element_tuple(tokens, i):
                     return _ONE_TUPLE
             return _EMPTY_ELEMENT
+        # SQLGlot reads the two as CONCAT('a', 'b'), so x IN ('a' 'b') would look for 'ab'.
+        if before.token_type == token.token_type == TokenType.STRING:
+            return _TWO_STRINGS
+    # Neither word is a name or a function to SQLGlot, except after a dot (t.then), so each
+    # WHEN has its THEN when there are as many of both.
+    words = [
+        token.token_type
+        for before, token in zip([None, *tokens], tokens, strict=False)
+        if before is None or before.token_type != TokenType.DOT
+    ]
+    if words.count(TokenType.WHEN) != words.count(TokenType.THEN):
+        return _NO_THEN
     if (problem := _frame_token_problem(expression, tokens)) or clickhouse_text:
         if not problem:
             # SQLGlot reads `array(1, 2)[1]` as the literal `[1]` and drops the call; Ossie
@@ -1145,12 +1220,37 @@ def _token_problem(expression: str, clickhouse_text: bool) -> str | None:
     return None
 
 
+def _two_numbers(node: exp.Expression) -> bool:
+    """Two numbers that SQLGlot reads as one: `10 .5` and `1.2.3` as a number with a member,
+    which prints as 10.5, and `.5.3` as the number 0.5.3."""
+    if isinstance(node, exp.Dot):
+        return isinstance(node.this, exp.Literal) and node.this.is_number
+    return isinstance(node, exp.Literal) and node.is_number and node.this.count(".") > 1
+
+
+def _type_argument_problem(param: exp.DataTypeParam) -> bool:
+    """Whether an argument of a type is more than one number, string or word: SQLGlot also
+    reads `DECIMAL(10 2, 1)`, with 2 as a unit of 10, which it drops."""
+    value = param.this
+    return bool(
+        param.args.get("expression") or isinstance(value, exp.Column) or _two_numbers(value)
+    )
+
+
 def _tree_problem(node: exp.Expression, clickhouse_text: bool) -> str | None:
     """What ``node`` is that the spec's grammar has no rule for and SQLGlot reads anyway."""
     if isinstance(node, exp.Window) and node.args.get("alias"):
         return _NAMED_WINDOW
+    # `OVER` with nothing after it: SQLGlot's node has the keys of a window only when it read
+    # parentheses, and prints OVER () either way.
+    if isinstance(node, exp.Window) and "partition_by" not in node.args:
+        return _NO_WINDOW
     if isinstance(node, exp.Identifier) and node.this == "":
         return _EMPTY_NAME
+    if isinstance(node, exp.DataTypeParam) and _type_argument_problem(node):
+        return _TYPE_ARGUMENT
+    if _two_numbers(node):
+        return _TWO_NUMBERS
     if clickhouse_text:
         if isinstance(node, exp.Slice):
             return _slice_problem(node, _CLICKHOUSE_SLICE)

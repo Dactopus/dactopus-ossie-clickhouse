@@ -12,6 +12,36 @@ release changed:
 new version hides, with the reason; run it on each model after an
 upgrade.
 
+## Unreleased
+
+- Correct the expressions that Ossie SQL and a `CLICKHOUSE` text now refuse,
+  in a field, a metric or a question. Each has a word, a comma or a
+  parenthesis missing, which was filled in without a word, so a typo answered
+  with what its author may not have meant: check the numbers of a metric that
+  is now hidden.
+  - `BETWEEN` without `AND`: write `x BETWEEN 1 AND 5`, not `x BETWEEN 1 5`.
+  - `CASE` without `THEN`: write `CASE WHEN a THEN b END`, not
+    `CASE WHEN a b END`.
+  - `FILTER` without `WHERE`: write `SUM(x) FILTER (WHERE x > 0)`, not
+    `SUM(x) FILTER (x > 0)`.
+  - `PARTITION BY` without a key, `SUM(x) OVER (PARTITION BY)`, which was sent
+    as `OVER ()`, one window over all rows: name the key, or write `OVER ()`.
+    `OVER` with nothing after it was sent so too.
+  - `CAST`, `TRY_CAST`, `EXTRACT`, `TRIM`, `SUBSTRING` or `POSITION` without
+    its closing parenthesis: `CAST(x AS INT`.
+  - An argument of a type that is not one number: `DECIMAL(10 2, 1)`, sent as
+    `Decimal(10, 1)`, and `DECIMAL(10 .2)`. Write `DECIMAL(10, 2)`.
+  - Two strings side by side, sent as one: `x IN ('a' 'b')` looked for `'ab'`.
+    Write `x IN ('a', 'b')`, or `'a' || 'b'` for one string.
+  - Two numbers side by side, `x + 10 .5`, sent as `10.5`: write one number, or
+    the operator or comma between them.
+- Give each dataset, relationship, metric and field its own name in an
+  `OssieSemanticModel` or `OssieDataset` built in Python: a name written twice
+  in one list, or a dataset's metric named as its field, now raises pydantic's
+  `ValidationError` as the object is built
+  ([apache/ossie#1198](https://github.com/apache/ossie/pull/1198)); the planner
+  used to refuse the model. A file is refused with the same messages as before.
+
 ## 0.21.0
 
 - Rewrite what Ossie SQL now refuses, in a field, a metric or a question,

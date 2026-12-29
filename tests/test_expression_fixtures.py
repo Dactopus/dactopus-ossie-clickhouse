@@ -30,6 +30,10 @@ REFUSED = {
         "RANGE with an offset is refused: ClickHouse counts a NULL key as within any offset "
         "(docs/decisions/window-frames.md)"
     ),
+    "SUM(x) OVER (ORDER BY a > 0 ROWS BETWEEN t.n PRECEDING AND CURRENT ROW)": (
+        "a column as the bound of a frame is refused: ClickHouse takes a constant there "
+        "(docs/decisions/window-frames.md)"
+    ),
 }
 
 # Invalid lines this translator accepts, with why. ClickHouse's INTERVAL arithmetic
